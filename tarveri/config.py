@@ -914,6 +914,10 @@ def decrypt_email(ciphertext: str, encryption_key: str) -> str:
 def hash_email(email: str, secret: str) -> str:
     """Deterministic HMAC-SHA256 hash for blind indexing / fast duplicate checks at rest."""
     normalized = email.strip().lower()
+    local, sep, domain = normalized.rpartition("@")
+    if sep and "+" in local:
+        # Google Workspace delivers `name+tag@` to `name@`: hash the canonical mailbox
+        normalized = f"{local.split('+', 1)[0]}@{domain}"
     return hmac.new(secret.encode("utf-8"), normalized.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -958,8 +962,8 @@ def is_valid_student_email(
     if len(parts) != 2 or not parts[0] or not parts[1]:
         return False
     local_part, domain_part = parts
-    # Check basic local part regex (alphanumeric, dot, underscore, dash, plus)
-    if not re.fullmatch(r"[a-zA-Z0-9._%+-]+", local_part):
+    # Alphanumeric, dot, underscore, percent, dash. No `+`: subaddress aliases would evade duplicate/blacklist checks
+    if not re.fullmatch(r"[a-zA-Z0-9._%-]+", local_part):
         return False
     # Strict DNS labels: rejects whitespace, CR/LF, control chars, empty labels and stray dots
     if not re.fullmatch(

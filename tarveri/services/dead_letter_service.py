@@ -334,7 +334,8 @@ class DeadLetterQueueService:
                     logger.info("DLQ #%s (%s) successfully resolved: %s", item_id, q_type, reason)
                 else:
                     new_count = item["retry_count"] + 1
-                    if new_count >= item["max_retries"] or "expired" in str(reason).lower():
+                    reason_lower = str(reason).lower()
+                    if new_count >= item["max_retries"] or "expired" in reason_lower or "hard bounce" in reason_lower:
                         await self.db.mark_dead_letter_dead(item_id, error_reason=reason or "Max retries exceeded")
                         stats["dead"] += 1
                         logger.warning("DLQ #%s (%s) marked DEAD: %s", item_id, q_type, reason)
@@ -374,8 +375,18 @@ class DeadLetterQueueService:
         ttl_minutes = payload.get("ttl_minutes", 10)
         user_id = payload.get("user_id")
 
+        # A bounced address is permanently undeliverable: mark dead instead of retrying
+        if hasattr(self.db, "is_email_bounced") and hasattr(self.email_service, "hash_student_email"):
+            try:
+                if await self.db.is_email_bounced(self.email_service.hash_student_email(to_email)) is True:
+                    return False, "Hard bounce: address is recorded as undeliverable"
+            except Exception as e:
+                logger.debug("DLQ bounce lookup failed: %s", e)
+
         # Attempt sending email via email_service
         send_ok = False
+        if hasattr(self.email_service, "_last_bounce_info"):
+            self.email_service._last_bounce_info = None
         if hasattr(self.email_service, "_send_otp_email_async"):
             send_ok = await self.email_service._send_otp_email_async(
                 to_email=to_email,
@@ -411,7 +422,9 @@ class DeadLetterQueueService:
             return True, f"Delivered to {mask_email(to_email)}"
 
         last_bounce = getattr(self.email_service, "_last_bounce_info", None)
-        return False, last_bounce or "SMTP transmission failed"
+        if last_bounce:
+            return False, f"Hard bounce: {last_bounce}"
+        return False, "SMTP transmission failed"
 
     # =========================================================================
     # ⚡ Outage Alert Processor

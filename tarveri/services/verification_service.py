@@ -196,6 +196,29 @@ class VerificationService(
                     False,
                     "❌ This student email has already been used to verify a different Discord account. If that wasn't you, contact an admin immediately.",
                 )
+        else:
+            email_hash = None
+
+        # Blacklisted targets must never consume SMTP quota
+        if guild and hasattr(guild, "id"):
+            match = await self.db.get_blacklist_match(
+                guild.id,
+                user_id=user_id,
+                student_id_hash=id_hash,
+                email_hash=email_hash,
+            )
+            if match:
+                await self.db.log(
+                    "WARNING",
+                    "BLACKLIST_ATTEMPT_BLOCKED",
+                    f"User ID {user_id} OTP request blocked by guild blacklist in '{guild.name}'. "
+                    f"Type: {match.get('target_type', 'UNKNOWN')}, Mask: {match.get('display_mask', 'N/A')}",
+                    user_id=user_id,
+                    guild=guild,
+                )
+                bl_reason = match.get("reason")
+                reason_suffix = f" Reason: {bl_reason}" if bl_reason else ""
+                return False, f"⛔ You are blacklisted from verifying in **{guild.name}**.{reason_suffix}"
 
         return True, None
 
@@ -322,6 +345,8 @@ class VerificationService(
         raw_student_id: str,
         raw_expiry_date: str | None = None,
         raw_email: str | None = None,
+        *,
+        email_attested: bool = False,
     ) -> str:
         """
         Core verification pipeline:
@@ -332,6 +357,10 @@ class VerificationService(
         5. Academic level progression / transition for existing students
         6. Role assignment across mutual guilds
         7. Atomic database recording with rollback on collision
+
+        `email_attested` must be True only after the email OTP was verified. Otherwise
+        `raw_email` is used for denial checks only (domain, duplicate, blacklist) and is
+        never persisted or treated as Tier-2 email verification.
         """
         guild_ctx = getattr(user, "guild", None)
         if self.rate_limiter.is_rate_limited(user.id):
@@ -408,7 +437,7 @@ class VerificationService(
                         "account. If that wasn't you, contact an admin immediately."
                     )
                 enc_key = getattr(self.settings, "email_encryption_key", "") if self.settings else ""
-                if enc_key:
+                if enc_key and email_attested:
                     try:
                         email_encrypted = encrypt_email(clean_email, enc_key)
                     except Exception as e:
@@ -417,6 +446,9 @@ class VerificationService(
             blacklist_reply = await self._blacklist_reply(user, guild_ctx, id_hash, email_hash)
             if blacklist_reply:
                 return blacklist_reply
+
+            # Only an OTP-verified email grants Tier-2 status and is persisted
+            attested_email_hash = email_hash if email_attested else None
 
             # Check if user is already verified
             existing_for_user = await self.db.get_verification_by_user(user.id)
@@ -444,15 +476,14 @@ class VerificationService(
                         new_id_hash=id_hash,
                         raw_expiry_date=raw_expiry_date,
                         email_encrypted=email_encrypted,
-                        attested_email_hash=email_hash,
+                        attested_email_hash=attested_email_hash,
                         email_hash=email_hash,
                     )
 
                 existing_details = await self.db.get_verification_details(user.id)
-                final_email_hash = email_hash or (
-                    existing_details.get("student_email_hash") if existing_details else None
-                )
-                is_user_email_verified = bool(final_email_hash)
+                stored_email_hash = existing_details.get("student_email_hash") if existing_details else None
+                is_user_email_verified = bool(attested_email_hash or stored_email_hash)
+                final_email_hash = email_hash or stored_email_hash
 
                 mutual_guilds = await self.get_mutual_guilds_for_user(user.id)
                 assigned_faculty_role = resolve_faculty_role(stored_faculty) or role_name
@@ -477,7 +508,7 @@ class VerificationService(
                         level_code=level_code,
                         card_expiry_date=None if keep_expiry else iso_expiry_date,
                         student_email_encrypted=email_encrypted,
-                        student_email_hash=email_hash,
+                        student_email_hash=attested_email_hash,
                         programme_code=info.programme_code,
                     )
                 except Exception as exc:
@@ -505,7 +536,7 @@ class VerificationService(
             if not mutual_guilds:
                 return "⚠️ I couldn't find you in any server I'm in. Please join the server first, then try again."
 
-            is_user_email_verified = bool(email_hash)
+            is_user_email_verified = bool(attested_email_hash)
             sync_result = await self.assign_role_across_guilds(
                 user.id,
                 role_name,
@@ -529,7 +560,7 @@ class VerificationService(
                             level_code=level_code,
                             card_expiry_date=iso_expiry_date,
                             student_email_encrypted=email_encrypted,
-                            student_email_hash=email_hash,
+                            student_email_hash=attested_email_hash,
                             programme_code=info.programme_code,
                         )
                         active_servers = [f"{g_name} ({r_name})" for _, g_name, r_name in sync_result.verified_in]

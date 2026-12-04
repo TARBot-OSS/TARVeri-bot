@@ -8,7 +8,6 @@ import asyncio
 import inspect
 import logging
 import re
-import time
 import unicodedata
 from datetime import datetime
 from typing import Any
@@ -276,42 +275,16 @@ class StudentVerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Veri
         #    - SMTP usage is NOT restricted (restrict_smtp is False) and student provided an email
         should_send_otp = is_email_active and student_email_val and (guild_email_required or not restrict_smtp)
         if should_send_otp:
-            from tarveri.cogs.verification_cog import OtpVerificationPromptView
-            from tarveri.config import mask_email
+            from tarveri.views.verification_views import start_email_otp_flow
 
-            server_name = interaction.guild.name if interaction.guild else "TARUMT Community"
-            send_result = await self.email_service.generate_and_send_otp(
-                user_id=interaction.user.id,
-                student_id=student_id_val,
-                email_address=student_email_val,
-                server_name=server_name,
-                card_expiry_date=raw_expiry,
+            await start_email_otp_flow(
+                interaction,
+                self.verification_service,
+                self.email_service,
+                student_id_val,
+                student_email_val,
+                raw_expiry,
             )
-            if not send_result["success"]:
-                await interaction.followup.send(
-                    f"❌ {send_result['error']}",
-                    ephemeral=True,
-                )
-                schedule_ttl_delete(interaction, delay=30.0)
-                return
-
-            expire_ts = int(time.time()) + int(self.email_service.settings.email_otp_ttl_seconds)
-            embed = discord.Embed(
-                title="📬 Verification Code Sent!",
-                description=(
-                    f"A 6-digit one-time verification code has been dispatched to:\n"
-                    f"👉 `{mask_email(student_email_val)}`\n\n"
-                    "**Next Steps:**\n"
-                    "1️⃣ Check your student email inbox *(or Spam/Junk folder)*.\n"
-                    "2️⃣ Click **Enter Verification Code** below or type `/otp <code>`.\n\n"
-                    f"⏱️ **Code expires:** <t:{expire_ts}:R> *(at <t:{expire_ts}:t>)*"
-                ),
-                color=discord.Color.blue(),
-            )
-            embed.set_footer(text="TARVeri Email Security • AES-256 Encrypted at Rest")
-            view = OtpVerificationPromptView(self.verification_service, self.email_service)
-            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-            schedule_ttl_delete(interaction, delay=float(self.email_service.settings.email_otp_ttl_seconds))
             return
 
         kwargs = {}

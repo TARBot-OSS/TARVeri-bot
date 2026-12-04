@@ -269,6 +269,7 @@ async def test_verification_service_with_email_duplicate_guard(tmp_path):
                 user1,
                 "23WMD01111",
                 raw_email="23wmd01111@student.tarc.edu.my",
+                email_attested=True,
             )
             assert "FOCS" in res1
 
@@ -565,7 +566,7 @@ async def test_verification_modal_guild_opt_in_and_opt_out(tmp_path):
         interaction.followup.send.assert_called_once_with("✅ Verified!", ephemeral=True)
         mock_verify.assert_called_once_with(interaction.user, STUDENT_ID, raw_expiry_date=None)
 
-    # Case 1b: Guild is OPTED-OUT, user provides email -> verifies directly without OTP, storing email encrypted
+    # Case 1b: Guild is OPTED-OUT, user provides email -> verifies directly without OTP; email is unattested (not persisted, no Tier-2)
     modal_opt_out.student_email._value = STUDENT_EMAIL
     interaction.followup.send.reset_mock()
     with patch.object(service, "perform_verification", return_value="✅ Verified with stored email!") as mock_verify:
@@ -941,8 +942,14 @@ async def test_alumni_email_confirmation_flow(tmp_path):
                 failed_in=[],
             )
             await view.children[0].callback(confirm_interaction)
+            # Email was never OTP-verified: no Tier-2 email attestation
+            assert mock_assign.call_args.kwargs["is_email_verified"] is False
 
-    # 4. User is verified in database with email saved encrypted, and 0 OTP emails sent!
+    # 4. User is verified by student ID only: the unverified email is NOT persisted, and 0 OTP emails sent
+    details = await db.get_verification_details(user.id)
+    assert details is not None
+    assert not details.get("student_email_hash")
+    assert not details.get("student_email_encrypted")
     assert len(email_svc.sent_emails) == 0
     await db.close()
 
@@ -1026,3 +1033,326 @@ async def test_bounce_handler_survives_encryption_failure():
 
     db.record_bounced_email.assert_not_called()
     assert svc._last_bounce_info == "User unknown"
+
+
+def _email_test_service(db, rate_limiter=None):
+    settings = Settings(
+        bot_token="fake_token",
+        id_hash_secret="fake_secret_12345",
+        enable_email_verification=True,
+        email_encryption_key=Fernet.generate_key().decode(),
+    )
+    email_svc = EmailService(settings, mock_smtp=True)
+    service = VerificationService(
+        bot=MagicMock(),
+        db=db,
+        secret="fake_secret_12345",
+        rate_limiter=rate_limiter or RateLimiter(max_attempts=10, window_seconds=60),
+        settings=settings,
+        email_service=email_svc,
+    )
+    return service, email_svc
+
+
+def _member_in_guild(user_id, guild_id, guild_name="TARUMT Hub"):
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = guild_id
+    guild.name = guild_name
+    guild.roles = []
+    user = MagicMock(spec=discord.Member)
+    user.id = user_id
+    user.name = f"user{user_id}"
+    user.mention = f"<@{user_id}>"
+    user.roles = []
+    user.guild = guild
+    return user, guild
+
+
+def _deferred_interaction(user, guild):
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.user = user
+    interaction.guild = guild
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.response.is_done = MagicMock(return_value=False)
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attested", [False, True])
+async def test_perform_verification_tier2_requires_email_attestation(tmp_path, attested):
+    """An email that skipped OTP (opt-out servers, alumni gate) must not grant Tier-2 or be persisted."""
+    db = Database(str(tmp_path / "tier2.db"))
+    await db.connect()
+    try:
+        service, _ = _email_test_service(db)
+        user, guild = _member_in_guild(7101, 400)
+        email = "tier-wm24@student.tarc.edu.my"
+        with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+            with patch.object(service, "assign_role_across_guilds") as mock_assign:
+                mock_assign.return_value = MagicMock(
+                    verified_in=[(400, "TARUMT Hub", "FOCS")], already_had_role_in=[], missing_role_in=[], failed_in=[]
+                )
+                await service.perform_verification(user, "24WMD07101", raw_email=email, email_attested=attested)
+                assert mock_assign.call_args.kwargs["is_email_verified"] is attested
+
+        details = await db.get_verification_details(user.id)
+        assert bool(details.get("student_email_hash")) is attested
+        assert bool(details.get("student_email_encrypted")) is attested
+        if attested:
+            assert details["student_email_hash"] == hash_email(email, "fake_secret_12345")
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_unattested_email_cannot_squat_existing_hash(tmp_path):
+    """Skipping OTP must not let a second account claim an email hash that another account later attests."""
+    db = Database(str(tmp_path / "tier2_squat.db"))
+    await db.connect()
+    try:
+        service, _ = _email_test_service(db)
+        squatter, guild = _member_in_guild(7201, 401)
+        victim, _ = _member_in_guild(7202, 401)
+        email = "victim-wm24@student.tarc.edu.my"
+        with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+            with patch.object(service, "assign_role_across_guilds") as mock_assign:
+                mock_assign.return_value = MagicMock(
+                    verified_in=[(401, "TARUMT Hub", "FOCS")], already_had_role_in=[], missing_role_in=[], failed_in=[]
+                )
+                await service.perform_verification(squatter, "24WMD07201", raw_email=email)
+                res = await service.perform_verification(victim, "24WMD07202", raw_email=email, email_attested=True)
+        assert "already been used" not in res
+        assert (await db.get_verification_by_email_hash(hash_email(email, "fake_secret_12345")))[0] == victim.id
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["USER", "STUDENT_ID", "EMAIL", "EMAIL_PLUS_ALIAS"])
+async def test_preflight_blocks_blacklisted_targets_before_smtp(tmp_path, target):
+    db = Database(str(tmp_path / "preflight_blacklist.db"))
+    await db.connect()
+    try:
+        service, _ = _email_test_service(db)
+        user, guild = _member_in_guild(7301, 402, "Blacklist Guild")
+        student_id = "24WMD07301"
+        email = "banned-wm24@student.tarc.edu.my"
+        values = {
+            "USER": str(user.id),
+            "STUDENT_ID": hash_student_id(student_id, "fake_secret_12345"),
+            "EMAIL": hash_email(email, "fake_secret_12345"),
+            "EMAIL_PLUS_ALIAS": hash_email("banned-wm24+x@student.tarc.edu.my", "fake_secret_12345"),
+        }
+        bl_type = "EMAIL" if target == "EMAIL_PLUS_ALIAS" else target
+        await db.add_to_blacklist(guild.id, bl_type, values[target], reason="abuse")
+
+        ok, err = await service.validate_preflight_for_otp(
+            user_id=user.id, raw_student_id=student_id, raw_email=email, guild=guild
+        )
+        assert ok is False
+        assert "blacklisted" in err
+        assert "abuse" in err
+
+        # A different guild is unaffected
+        _, other_guild = _member_in_guild(7301, 403, "Other Guild")
+        ok2, _ = await service.validate_preflight_for_otp(
+            user_id=user.id, raw_student_id=student_id, raw_email=email, guild=other_guild
+        )
+        assert ok2 is True
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_modal_runs_preflight_blacklist_before_otp(tmp_path):
+    from tarveri.views.guest_views import StudentVerificationModal
+
+    db = Database(str(tmp_path / "gateway_blacklist.db"))
+    await db.connect()
+    try:
+        service, email_svc = _email_test_service(db)
+        user, guild = _member_in_guild(7401, 404, "Gateway Guild")
+        await db.add_to_blacklist(guild.id, "USER", str(user.id), reason="spam")
+
+        modal = StudentVerificationModal(verification_service=service, email_service=email_svc, require_email=True)
+        modal.student_id._value = "24WMD07401"
+        modal.student_email._value = "gate-wm24@student.tarc.edu.my"
+        modal.card_expiry._value = ""
+        interaction = _deferred_interaction(user, guild)
+
+        await modal.on_submit(interaction)
+
+        assert len(email_svc.sent_emails) == 0
+        assert email_svc.get_pending_otp(user.id) is None
+        assert "blacklisted" in interaction.followup.send.call_args.args[0]
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_gateway_modal_shows_alumni_gate_instead_of_otp(tmp_path):
+    from tarveri.views.guest_views import StudentVerificationModal
+
+    db = Database(str(tmp_path / "gateway_alumni.db"))
+    await db.connect()
+    try:
+        service, email_svc = _email_test_service(db)
+        user, guild = _member_in_guild(7501, 405, "Gateway Guild")
+        past_yy = str((datetime.now().year - 6) % 100).zfill(2)
+
+        modal = StudentVerificationModal(verification_service=service, email_service=email_svc, require_email=True)
+        modal.student_id._value = f"{past_yy}WMD07501"
+        modal.student_email._value = f"alum-wm{past_yy}@student.tarc.edu.my"
+        modal.card_expiry._value = ""
+        interaction = _deferred_interaction(user, guild)
+
+        await modal.on_submit(interaction)
+
+        assert len(email_svc.sent_emails) == 0
+        assert isinstance(interaction.followup.send.call_args.kwargs["view"], AlumniEmailConfirmationView)
+    finally:
+        await db.close()
+
+
+def _bounce_settings(fallback_host="mail.direct-domain.com"):
+    return Settings(
+        bot_token="fake_token",
+        id_hash_secret="fake_secret",
+        enable_email_verification=True,
+        email_encryption_key=Fernet.generate_key().decode(),
+        smtp_host="mail.smtp2go.com",
+        smtp_user="smtp2go_user",
+        smtp_password="smtp2go_password",
+        smtp_fallback_host=fallback_host,
+        smtp_fallback_user="verify@direct-domain.com",
+        smtp_fallback_password="mailbox_password",
+    )
+
+
+@pytest.mark.asyncio
+async def test_hard_bounce_skips_breaker_fallback_and_dlq(tmp_path):
+    db = Database(str(tmp_path / "hard_bounce.db"))
+    await db.connect()
+    try:
+        dlq = MagicMock()
+        dlq.enqueue_email = AsyncMock()
+        svc = EmailService(_bounce_settings(), db=db, mock_smtp=False, dlq_service=dlq)
+        bounce = "550 5.1.1 <typo-wm24@student.tarc.edu.my>: Recipient address rejected: User unknown"
+
+        with patch.object(svc, "_send_to_smtp_endpoint", AsyncMock(return_value=(False, bounce))) as mock_send:
+            for _ in range(3):
+                await svc._send_smtp_async(
+                    to_email="typo-wm24@student.tarc.edu.my", otp_code="123456", server_name="T", ttl_minutes=10
+                )
+            # Primary only: no failover to fallback for a dead mailbox
+            assert {c.kwargs["host"] for c in mock_send.call_args_list} == {"mail.smtp2go.com"}
+        # Typos must not open the breaker for everyone
+        assert svc._primary_breaker.fail_count == 0
+        assert svc._primary_breaker.current_state == "closed"
+        assert await db.is_email_bounced(svc.hash_student_email("typo-wm24@student.tarc.edu.my")) is True
+
+        with patch.object(svc, "_send_to_smtp_endpoint", AsyncMock(return_value=(False, bounce))):
+            res = await svc.generate_and_send_otp(
+                user_id=1, student_id="24WMD00001", email_address="other-wm24@student.tarc.edu.my", server_name="T"
+            )
+        assert res["success"] is False
+        dlq.enqueue_email.assert_not_called()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_transient_primary_failure_still_trips_breaker_and_fails_over():
+    svc = EmailService(_bounce_settings(), mock_smtp=False)
+
+    async def endpoint(**kwargs):
+        if kwargs["host"] == "mail.smtp2go.com":
+            return False, "421 4.4.2 Connection timed out"
+        return True, None
+
+    with patch.object(svc, "_send_to_smtp_endpoint", side_effect=endpoint) as mock_send:
+        ok = await svc._send_smtp_async(
+            to_email="ok-wm24@student.tarc.edu.my", otp_code="123456", server_name="T", ttl_minutes=10
+        )
+    assert ok is True
+    assert mock_send.call_count == 2
+    assert svc._primary_breaker.fail_count == 1
+
+
+@pytest.mark.asyncio
+async def test_alumni_verify_button_does_not_claim_success_when_email_mandated(tmp_path):
+    db = Database(str(tmp_path / "alumni_mandated.db"))
+    await db.connect()
+    try:
+        settings = Settings(
+            bot_token="fake_token",
+            id_hash_secret="fake_secret_12345",
+            enable_email_verification=True,
+            email_encryption_key=Fernet.generate_key().decode(),
+        )
+        email_svc = EmailService(settings, db=db, mock_smtp=True)
+        service = VerificationService(
+            bot=MagicMock(),
+            db=db,
+            secret="fake_secret_12345",
+            rate_limiter=RateLimiter(max_attempts=5, window_seconds=60),
+            settings=settings,
+            email_service=email_svc,
+        )
+
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 909
+        guild.name = "Email Mandated Guild"
+        guild.roles = []
+        await db.set_guild_email_verification(guild.id, True)
+
+        user = MagicMock(spec=discord.Member)
+        user.id = 9999
+        user.mention = "<@9999>"
+        user.roles = []
+        user.guild = guild
+
+        past_yy = str((datetime.now().year - 6) % 100).zfill(2)
+        view = AlumniEmailConfirmationView(
+            service=service,
+            email_service=email_svc,
+            student_id=f"{past_yy}WMD01234",
+            email=f"alumni-wm{past_yy}@student.tarc.edu.my",
+            raw_expiry=None,
+            iso_expiry=f"{datetime.now().year - 4}-10-31",
+        )
+
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.user = user
+        interaction.guild = guild
+        interaction.response = MagicMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup = MagicMock()
+        interaction.followup.send = AsyncMock()
+
+        with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+            with patch.object(
+                service,
+                "assign_role_across_guilds",
+                AsyncMock(
+                    return_value=MagicMock(
+                        verified_in=[],
+                        already_had_role_in=[],
+                        missing_role_in=[],
+                        failed_in=[],
+                        requires_email_in=[guild.name],
+                    )
+                ),
+            ):
+                await view.children[0].callback(interaction)
+
+        assert await db.get_verification_by_user(user.id) is None
+        sent_text = interaction.followup.send.call_args.args[0]
+        assert "Student ID Verified!" not in sent_text
+        assert "Institutional email verification is required" in sent_text
+        assert "view" not in interaction.followup.send.call_args.kwargs
+    finally:
+        await db.close()

@@ -1544,3 +1544,55 @@ async def test_role_manager_drops_permissions_bot_lacks():
     granted = guild.create_role.call_args.kwargs["permissions"]
     assert granted.connect is True
     assert granted.speak is False
+
+
+def _role(role_id, name, *, admin=False, manage_guild=False):
+    r = MagicMock(spec=discord.Role)
+    r.id = role_id
+    r.name = name
+    r.permissions = MagicMock(administrator=admin, manage_guild=manage_guild)
+    r.is_default.return_value = False
+    return r
+
+
+@pytest.mark.asyncio
+async def test_get_admin_role_or_fallback_prefers_captured_role_id(tmp_path):
+    db = Database(str(tmp_path / "captured_admin.db"))
+    await db.connect()
+    try:
+        service = GuestService(MagicMock(), db, admin_role_name="TARVeri Admin")
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 6601
+        spoof = _role(2, "TARVeri Admin")
+        real = _role(1, "TARVeri Admin")
+        guild.roles = [spoof, real]
+
+        await db.set_guild_admin_role_id(guild.id, real.id)
+        assert await service.get_admin_role_or_fallback(guild) is real
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_get_admin_role_or_fallback_ignores_unprivileged_name_match_without_capture(tmp_path):
+    db = Database(str(tmp_path / "no_captured_admin.db"))
+    await db.connect()
+    try:
+        service = GuestService(MagicMock(), db, admin_role_name="TARVeri Admin")
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 6602
+        mods = _role(3, "Mods", manage_guild=True)
+        spoof = _role(4, "TARVeri Admin")
+        staff_alias = _role(5, "Staff")
+        guild.roles = [mods, spoof, staff_alias]
+
+        # Captured "no admin role" (0) and a guild never captured both fall back to permission-bearing roles
+        assert await service.get_admin_role_or_fallback(guild) is mods
+        await db.set_guild_admin_role_id(guild.id, 0)
+        assert await service.get_admin_role_or_fallback(guild) is mods
+
+        # A name match that really grants admin is still trusted
+        spoof.permissions = MagicMock(administrator=True, manage_guild=False)
+        assert await service.get_admin_role_or_fallback(guild) is spoof
+    finally:
+        await db.close()

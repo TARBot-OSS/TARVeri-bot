@@ -332,3 +332,65 @@ async def test_dlq_process_queue_is_serialized():
     await asyncio.gather(dlq_svc.process_queue(force_all=True), dlq_svc.process_queue())
 
     assert max_active == 1
+
+
+async def _enqueue_bounce_item(dlq_svc, email):
+    return await dlq_svc.enqueue_email(
+        user_id=901,
+        student_id="24WMR90101",
+        email=email,
+        otp_code="777777",
+        server_name="TARUMT",
+        ttl_minutes=10,
+        expires_at=time.time() + 500,
+        error_reason="Transient timeout",
+    )
+
+
+@pytest.mark.asyncio
+async def test_dlq_marks_already_bounced_email_dead_without_sending(tmp_path):
+    db = Database(str(tmp_path / "dlq_bounced.db"))
+    await db.connect()
+    try:
+        settings = Settings(bot_token="t", id_hash_secret="0123456789abcdef0123456789abcdef", email_encryption_key="")
+        email_svc = EmailService(settings, db=db, mock_smtp=False)
+        email_svc._send_otp_email_async = AsyncMock(return_value=False)
+        dlq_svc = DeadLetterQueueService(bot=MagicMock(), db=db, settings=settings, email_service=email_svc)
+
+        email = "gone-wm24@student.tarc.edu.my"
+        await db.record_bounced_email(
+            email_svc.hash_student_email(email), bounce_code=550, bounce_reason="User unknown"
+        )
+        item_id = await _enqueue_bounce_item(dlq_svc, email)
+
+        res = await dlq_svc.process_queue(force_all=True)
+        assert res["dead"] == 1
+        email_svc._send_otp_email_async.assert_not_called()
+        assert (await db.get_dead_letter_by_id(item_id))["status"] == "DEAD"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_dlq_marks_item_dead_on_first_hard_bounce(tmp_path):
+    db = Database(str(tmp_path / "dlq_new_bounce.db"))
+    await db.connect()
+    try:
+        settings = Settings(bot_token="t", id_hash_secret="0123456789abcdef0123456789abcdef", email_encryption_key="")
+        email_svc = EmailService(settings, db=db, mock_smtp=False)
+
+        async def bouncing_send(**kwargs):
+            email_svc._last_bounce_info = "550 Mailbox not found or disabled"
+            return False
+
+        email_svc._send_otp_email_async = AsyncMock(side_effect=bouncing_send)
+        dlq_svc = DeadLetterQueueService(bot=MagicMock(), db=db, settings=settings, email_service=email_svc)
+        item_id = await _enqueue_bounce_item(dlq_svc, "typo-wm24@student.tarc.edu.my")
+
+        res = await dlq_svc.process_queue(force_all=True)
+        assert res["dead"] == 1
+        item = await db.get_dead_letter_by_id(item_id)
+        assert item["status"] == "DEAD"
+        assert "hard bounce" in item["error_reason"].lower()
+    finally:
+        await db.close()

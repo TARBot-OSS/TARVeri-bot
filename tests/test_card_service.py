@@ -276,3 +276,46 @@ async def test_card_cog_slash_and_context_menu(tmp_path):
         assert call_kwargs_cm["ephemeral"] is False
     finally:
         await db.close()
+
+
+def _card_role(role_id, name, *, admin=False):
+    r = MagicMock(spec=discord.Role)
+    r.id = role_id
+    r.name = name
+    r.permissions = MagicMock(administrator=admin, manage_guild=False)
+    return r
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "captured_id, held_role, expect_staff",
+    [
+        (1, _card_role(1, "TARVeri Admin"), True),  # the captured role itself
+        (1, _card_role(2, "TARVeri Admin"), False),  # spoofed role sharing the name
+        (0, _card_role(2, "TARVeri Admin"), False),  # no captured role: unprivileged name match is not trusted
+        (0, _card_role(2, "TARVeri Admin", admin=True), True),  # name match that grants admin
+    ],
+)
+async def test_card_staff_badge_uses_captured_admin_role(tmp_path, captured_id, held_role, expect_staff):
+    db = Database(str(tmp_path / "card_staff.db"))
+    await db.connect()
+    try:
+        service = CardService(db=db, admin_role_name="TARVeri Admin")
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 776656
+        guild.name = "TARUMT Official"
+        await db.set_guild_admin_role_id(guild.id, captured_id)
+
+        member = MagicMock(spec=discord.Member)
+        member.id = 4242
+        member.display_name = "Someone"
+        member.name = "someone"
+        member.guild_permissions.administrator = False
+        member.roles = [held_role]
+        member.premium_since = None
+        member.joined_at = datetime.now(get_configured_tz())
+
+        data = await service.get_user_card_data(guild, member)
+        assert ("★ STAFF" in data["badges"]) is expect_staff
+    finally:
+        await db.close()
