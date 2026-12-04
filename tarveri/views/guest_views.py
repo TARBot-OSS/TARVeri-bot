@@ -628,6 +628,14 @@ class VouchModal(discord.ui.Modal, title="🤝 Confirm Referral Vouch"):
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
+        # The modal may outlive the ticket: never vouch on (or re-attach buttons to) a closed ticket.
+        current = await self.guest_service.db.get_guest_ticket_by_id(self.ticket["ticket_id"])
+        if not current or current.get("status") != "OPEN":
+            await interaction.followup.send(
+                "❌ This ticket is already closed, so your vouch was not recorded.", ephemeral=True
+            )
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
         note = self.vouch_note.value.strip()
         await self.guest_service.db.update_guest_ticket_vouch(
             self.ticket["ticket_id"], note, vouched_by_id=interaction.user.id

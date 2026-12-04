@@ -1263,6 +1263,20 @@ def format_card_expiry_display(iso_date: str | None) -> str | None:
     return None
 
 
+MAX_SELF_EXTENSION_YEARS = 3
+EXTENSION_TOO_FAR_MSG = (
+    f"❌ Self-service extensions are limited to {MAX_SELF_EXTENSION_YEARS} years from today. "
+    "Please contact an admin if you need a longer extension."
+)
+
+
+def extension_exceeds_cap(iso_date: str) -> bool:
+    """True if a self-service card expiry is past the month MAX_SELF_EXTENSION_YEARS from today (configured tz)."""
+    # Month granularity: MM/YY input resolves to month-end, so the cap month itself stays allowed.
+    today = datetime.now(get_configured_tz())
+    return iso_date[:7] > f"{today.year + MAX_SELF_EXTENSION_YEARS:04d}-{today.month:02d}"
+
+
 def is_expiry_date_anomalous(
     iso_date: str | None,
     student_id: str | None = None,

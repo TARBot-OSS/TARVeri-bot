@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("tarveri")
 
+HOSTER_ONLY_MSG = "❌ This is a bot-wide operation restricted to the bot hoster."
+NOT_IN_GUILD_MSG = "❌ That user is not a member of this server. Cross-server actions are restricted to the bot hoster."
+
 
 def _extract_user_id(raw_str: str) -> int | None:
     """Extracts a numeric user ID from a raw string or mention (<@123456789>)."""
@@ -58,6 +61,9 @@ class UnverifyModal(ui.Modal, title="❌ Unverify Student"):
         user_id = _extract_user_id(self.user_input.value)
         if not user_id:
             await interaction.followup.send("❌ Invalid User ID or mention provided.", ephemeral=True)
+            return
+        if not await self.cog._target_in_caller_guild(interaction, user_id):
+            await interaction.followup.send(NOT_IN_GUILD_MSG, ephemeral=True)
             return
 
         reason = self.reason_input.value.strip() or "Unverified via Admin Dashboard"
@@ -109,6 +115,9 @@ class AlumniRevokeModal(ui.Modal, title="🎓 Revoke Alumni Status"):
         user_id = _extract_user_id(self.user_input.value)
         if not user_id:
             await interaction.followup.send("❌ Invalid User ID or mention provided.", ephemeral=True)
+            return
+        if not await self.cog._target_in_caller_guild(interaction, user_id):
+            await interaction.followup.send(NOT_IN_GUILD_MSG, ephemeral=True)
             return
 
         target_member = None
@@ -308,6 +317,9 @@ class RuntimeSettingsModal(ui.Modal, title="🛡️ Join Protection & Audit Tuni
             self.add_item(text_input)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
+        if not self.cog._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            return
         values, errors = parse_runtime_form({key: item.value for key, item in self.inputs.items()})
         if errors:
             await interaction.response.send_message(

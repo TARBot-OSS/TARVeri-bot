@@ -10,6 +10,7 @@ from discord import app_commands
 
 from tarveri.cogs.admin.groups import admin_group
 from tarveri.cogs.admin_dashboard import AdminDashboardView
+from tarveri.cogs.admin_dashboard_modals import HOSTER_ONLY_MSG
 from tarveri.cogs.random_tag_cog import RandomTagDashboardView
 from tarveri.config import (
     FACULTY_ROLES,
@@ -393,6 +394,10 @@ class AdminStatusCommands:
             )
             schedule_ttl_delete(interaction, delay=60.0)
             return
+        if str(getattr(action, "value", action)) == "create" and not self._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
 
         await interaction.response.defer(ephemeral=True)
         action_val = action.value if hasattr(action, "value") else str(action)
@@ -491,7 +496,7 @@ class AdminStatusCommands:
         action: str = "list",
     ) -> None:
         """Inspects daily log files in logs/, compressed 10-day archives, or forces immediate rotation."""
-        if not self._check_admin(interaction):
+        if not self._check_hoster(interaction):
             await interaction.response.send_message(
                 "❌ You do not have permission to use this command.", ephemeral=True
             )
@@ -758,6 +763,13 @@ class AdminStatusCommands:
         if not self._check_admin(interaction):
             await interaction.response.send_message(
                 "❌ You do not have permission to use this command.", ephemeral=True
+            )
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
+        if not (guild_only and interaction.guild) and not self._check_hoster(interaction):
+            await interaction.response.send_message(
+                "❌ Global command sync is restricted to the bot hoster. Use `guild_only:True` for this server.",
+                ephemeral=True,
             )
             schedule_ttl_delete(interaction, delay=60.0)
             return

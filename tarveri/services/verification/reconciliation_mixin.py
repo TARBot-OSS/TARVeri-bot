@@ -183,6 +183,11 @@ class ReconciliationMixin(BaseVerificationMixin):
                     email_strip_candidates.append((member, strip_manageable))
                 continue
 
+            # INC-2026-09A keeps existing roles when enforcement is off, but never grants fresh
+            # student roles to a Tier-1 member who holds none in this email-gated guild.
+            if guild_email_required and not is_email_verified and not any(is_student_role(r) for r in member_roles):
+                continue
+
             roles_to_add: list[discord.Role] = []
 
             # 1. Primary faculty role (robustly resolved from single-letter, 2-letter, or full name)

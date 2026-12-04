@@ -11,9 +11,6 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from tarveri.config import (
-    FACULTY_ROLE_NAMES,
-)
 from tarveri.database import Database
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
@@ -81,17 +78,14 @@ class GuestCog(commands.Cog, name="Guest"):
             await interaction.response.send_message("❌ This command can only be used inside a server.", ephemeral=True)
             return
 
-        # Check if user is a verified student
-        is_verified = bool(await self.db.get_verification_by_user(interaction.user.id))
-        if not is_verified:
-            # Also check if member has any faculty role in Discord
-            user_roles = getattr(interaction.user, "roles", [])
-            has_faculty_role = any(
-                VerificationService._match_faculty_role_in_list([r], fac) is not None
-                for fac in FACULTY_ROLE_NAMES
-                for r in user_roles
+        # Only a real DB verification record counts; Discord roles alone can be hand-assigned.
+        details = await self.db.get_verification_details(interaction.user.id)
+        is_verified = bool(details)
+        if is_verified and await self.db.is_guild_email_verification_enabled(interaction.guild.id):
+            # A Tier-1 member blocked by this guild's email gate must not mint referrals here.
+            is_verified = bool(details.get("student_email_hash")) or VerificationService._holds_student_role(
+                getattr(interaction.user, "roles", [])
             )
-            is_verified = has_faculty_role
 
         if not is_verified:
             await interaction.response.send_message(

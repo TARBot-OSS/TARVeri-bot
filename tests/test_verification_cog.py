@@ -498,7 +498,14 @@ async def test_verify_slash_resync_already_verified(mock_bot, mock_service, mock
 
     interaction.response.defer.assert_called_once()
     mock_service.assign_role_across_guilds.assert_called_once_with(
-        user_id, "FOCS", [guild], campus_role_name="Perak Branch", level_role_name="Foundation"
+        user_id,
+        "FOCS",
+        [guild],
+        campus_role_name="Perak Branch",
+        level_role_name="Foundation",
+        is_email_verified=False,
+        student_id_hash="hash_resync",
+        email_hash=None,
     )
     mock_service.sync_alumni_role_across_guilds.assert_called_once_with(
         user_id, [guild], reason="TARVeri: Resync alumni role"

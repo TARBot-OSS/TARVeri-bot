@@ -1153,8 +1153,6 @@ async def test_user_info_and_lookup_modal(tmp_path):
         level_code="R",
         card_expiry_date="2027-10-31",
     )
-    await db.log("INFO", "TEST_EVENT", "User performed verification", user_id=test_user_id)
-
     # Build user details embed
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
@@ -1178,6 +1176,12 @@ async def test_user_info_and_lookup_modal(tmp_path):
     guild.get_member.return_value = target_member
     bot.get_user.return_value = None
 
+    other_guild = MagicMock(spec=discord.Guild)
+    other_guild.name = "Other Server"
+    other_guild.id = 556
+    await db.log("INFO", "TEST_EVENT", "User performed verification", guild=guild, user_id=test_user_id)
+    await db.log("INFO", "SECRET_EVENT", "Other server private note", guild=other_guild, user_id=test_user_id)
+
     dashboard_view = AdminDashboardView(cog=cog, admin_user=admin_user, initial_category="moderation")
     embed = await dashboard_view.build_user_details_embed(test_user_id, guild)
 
@@ -1185,6 +1189,8 @@ async def test_user_info_and_lookup_modal(tmp_path):
     assert any("FOCS" in f.value for f in embed.fields)
     assert any("KL Main Campus" in f.value for f in embed.fields)
     assert any("Recent Audit Activity" in f.name for f in embed.fields)
+    # Audit history is scoped to the viewing guild: other servers' entries never leak.
+    assert not any("SECRET_EVENT" in f.value or "Other server private note" in f.value for f in embed.fields)
 
     # Test slash command user_info
     inter = MagicMock(spec=discord.Interaction)
