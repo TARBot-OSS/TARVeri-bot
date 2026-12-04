@@ -119,6 +119,14 @@ class GuestRepoMixin(BaseRepoMixin):
                        WHERE code = ? AND guild_id = ?""",
                     (status, used_by_discord_id, ts, normalize_referral_code(code), guild_id),
                 )
+            elif status == "ACTIVE":
+                # Reverting to ACTIVE frees the code: drop the stale claim
+                cursor = await conn.execute(
+                    """UPDATE referral_codes
+                       SET status = ?, used_by_discord_id = NULL, used_at = NULL
+                       WHERE code = ? AND guild_id = ?""",
+                    (status, normalize_referral_code(code), guild_id),
+                )
             else:
                 cursor = await conn.execute(
                     """UPDATE referral_codes
@@ -401,14 +409,26 @@ class GuestRepoMixin(BaseRepoMixin):
         return [self._row_to_ticket(r) for r in rows]
 
     async def cleanup_expired_referrals(self) -> int:
-        """Bulk updates all expired active referral codes to EXPIRED status."""
+        """Expires ACTIVE codes, and PENDING_APPROVAL codes with no OPEN ticket, past expires_at."""
         if not self._conn:
             return 0
         ts = now_formatted()
         async with self.transaction() as conn:
             cursor = await conn.execute(
                 """UPDATE referral_codes SET status = 'EXPIRED'
-                   WHERE status = 'ACTIVE' AND expires_at <= ?""",
+                   WHERE expires_at <= ?
+                   AND (
+                       status = 'ACTIVE'
+                       OR (
+                           status = 'PENDING_APPROVAL'
+                           AND NOT EXISTS (
+                               SELECT 1 FROM guest_tickets t
+                               WHERE t.guild_id = referral_codes.guild_id
+                               AND t.referral_code = referral_codes.code
+                               AND t.status = 'OPEN'
+                           )
+                       )
+                   )""",
                 (ts,),
             )
             return cursor.rowcount
@@ -437,7 +457,7 @@ class GuestRepoMixin(BaseRepoMixin):
             cursor = await conn.execute(
                 """UPDATE referral_codes
                    SET status = ?
-                   WHERE guild_id = ? AND referrer_discord_id = ? AND status = 'ACTIVE'""",
+                   WHERE guild_id = ? AND referrer_discord_id = ? AND status IN ('ACTIVE', 'PENDING_APPROVAL')""",
                 (status, guild_id, user_id),
             )
             return cursor.rowcount

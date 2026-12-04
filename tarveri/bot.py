@@ -84,6 +84,8 @@ class TARVeriBot(commands.Bot):
             admin_role_name=settings.admin_role_name,
             rate_limiter=self.rate_limiter,
         )
+        # One RoleManager so verification and guest flows share per-guild role-creation locks
+        self.guest_service.role_manager = self.service.role_manager
         self.card_service = CardService(
             db=self.db,
             admin_role_name=settings.admin_role_name,
@@ -165,6 +167,7 @@ class TARVeriBot(commands.Bot):
 
         self._is_ready_logged = False
         self._cmd_sync_task: asyncio.Task[None] | None = None
+        self._startup_healing_task: asyncio.Task[None] | None = None
 
     async def _sync_commands_background(self) -> None:
         """Asynchronously syncs application commands without blocking gateway connection."""
@@ -333,7 +336,9 @@ class TARVeriBot(commands.Bot):
                 except Exception as e:
                     logger.error(f"Error during startup self-healing: {e}", exc_info=True)
 
-            asyncio.create_task(_startup_self_healing(), name="tarveri_startup_self_healing")
+            self._startup_healing_task = asyncio.create_task(
+                _startup_self_healing(), name="tarveri_startup_self_healing"
+            )
 
     async def capture_admin_roles(self) -> None:
         """One-time capture of each guild's name-matched admin role as a trusted role ID.
@@ -378,6 +383,9 @@ class TARVeriBot(commands.Bot):
 
         if self._cmd_sync_task and not self._cmd_sync_task.done():
             self._cmd_sync_task.cancel()
+
+        if self._startup_healing_task and not self._startup_healing_task.done():
+            self._startup_healing_task.cancel()
 
         if getattr(self, "console_service", None):
             self.console_service.stop()

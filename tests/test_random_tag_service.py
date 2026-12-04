@@ -233,3 +233,21 @@ async def test_on_ready_starts_workers_for_enabled_guilds():
     await asyncio.sleep(0)
 
     bot.random_tag_service.refresh_all_workers.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_randomtag_dashboard_rejects_member_without_manage_guild():
+    from tarveri.cogs.random_tag_cog import RandomTagCog
+
+    service = MagicMock()
+    service.get_config = AsyncMock()
+    cog = RandomTagCog(bot=MagicMock(), service=service)
+    interaction = MagicMock()
+    interaction.user.guild_permissions.manage_guild = False
+    interaction.user.guild_permissions.administrator = False
+    interaction.response.send_message = AsyncMock()
+
+    await cog.dashboard.callback(cog, interaction)
+
+    service.get_config.assert_not_called()
+    assert "Manage Server" in interaction.response.send_message.call_args.args[0]

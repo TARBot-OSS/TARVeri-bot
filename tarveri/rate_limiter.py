@@ -71,3 +71,10 @@ class RateLimiter:
 
         for uid in expired_keys:
             self._attempts.pop(uid, None)
+
+        # Still at capacity after expiry: evict least-recently-active users to keep memory bounded.
+        overflow = len(self._attempts) - self.max_tracked_users + 1
+        if overflow > 0:
+            oldest = sorted(self._attempts, key=lambda uid: self._attempts[uid][-1])[:overflow]
+            for uid in oldest:
+                self._attempts.pop(uid, None)

@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -342,6 +343,21 @@ async def test_tarveri_log_channel_creation_and_alerts(in_memory_db, secret_key)
     assert overwrites[guild.default_role].view_channel is False
     # Check admin role overwrites allow viewing
     assert overwrites[admin_role].view_channel is True
+
+    # 1b. Concurrent alerts create only one channel (per-guild lock)
+    guild.create_text_channel.reset_mock()
+
+    async def _create(**kwargs):
+        await asyncio.sleep(0)
+        guild.text_channels = [log_channel]
+        return log_channel
+
+    guild.create_text_channel.side_effect = _create
+    log_channel.permissions_for = MagicMock(return_value=MagicMock(view_channel=True, send_messages=True))
+    await asyncio.gather(*(service.get_or_create_tarveri_log_channel(guild) for _ in range(3)))
+    assert guild.create_text_channel.await_count == 1
+    guild.text_channels = []
+    guild.create_text_channel.side_effect = None
 
     # 2. Subsequent lookup should find existing channel in text_channels
     guild.text_channels = [log_channel]

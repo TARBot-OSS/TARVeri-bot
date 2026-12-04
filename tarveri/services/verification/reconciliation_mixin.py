@@ -240,7 +240,8 @@ class ReconciliationMixin(BaseVerificationMixin):
                     if has_campus_role:
                         break
 
-            if has_campus_role and existing_campus_code and (not c_code or c_code != existing_campus_code):
+            # DB value is authoritative; only backfill an empty column
+            if has_campus_role and existing_campus_code and not c_code:
                 try:
                     await self.db.update_verification_details(discord_user_id, campus_code=existing_campus_code)
                     c_code = existing_campus_code
@@ -276,7 +277,7 @@ class ReconciliationMixin(BaseVerificationMixin):
                     if has_level_role:
                         break
 
-            if has_level_role and existing_level_code and (not l_code or l_code != existing_level_code):
+            if has_level_role and existing_level_code and not l_code:
                 try:
                     await self.db.update_verification_details(discord_user_id, level_code=existing_level_code)
                     l_code = existing_level_code
@@ -457,7 +458,7 @@ class ReconciliationMixin(BaseVerificationMixin):
             "db_migrated": 0,
             "failed": 0,
         }
-        stats["db_migrated"] = await self.db.backfill_legacy_verifications(default_campus=default_campus_code)
+        # Fill level_code first so the legacy backfill derives programme_code from the real level
         if default_level_code and self.db._conn:
             async with self.db.transaction() as conn:
                 cursor = await conn.execute(
@@ -465,6 +466,7 @@ class ReconciliationMixin(BaseVerificationMixin):
                     (default_level_code,),
                 )
             stats["db_migrated"] += cursor.rowcount
+        stats["db_migrated"] += await self.db.backfill_legacy_verifications(default_campus=default_campus_code)
 
         target_guilds = [guild] if guild else list(self.bot.guilds)
         for g in target_guilds:
@@ -716,6 +718,7 @@ class ReconciliationMixin(BaseVerificationMixin):
 
                 # Migrate members
                 red_members = list(getattr(red_role, "members", []))
+                migration_failures = 0
                 for member in red_members:
                     member_roles = getattr(member, "roles", [])
                     if primary_role not in member_roles:
@@ -728,6 +731,8 @@ class ReconciliationMixin(BaseVerificationMixin):
                         except (discord.HTTPException, discord.Forbidden) as e:
                             logger.warning(f"Failed to migrate member {member} to {primary_role.name}: {e}")
                             stats["failed"] += 1
+                            migration_failures += 1
+                            continue  # never strip the duplicate when the primary was not granted
 
                     if is_bot_created and red_role in getattr(member, "roles", []):
                         try:
@@ -743,6 +748,12 @@ class ReconciliationMixin(BaseVerificationMixin):
                     detail_msg = f"Preserved admin-created role '{red_role.name}' (ID: {getattr(red_role, 'id', 'N/A')}) — only bot-created roles are deleted"
                     stats["details"].append(detail_msg)
                     logger.info(f"[{guild.name}] {detail_msg}")
+                    continue
+
+                if migration_failures:
+                    detail_msg = f"Kept duplicate role '{red_role.name}': {migration_failures} member(s) could not be migrated to '{primary_role.name}'"
+                    stats["details"].append(detail_msg)
+                    logger.warning(f"[{guild.name}] {detail_msg}")
                     continue
 
                 # Delete bot-created redundant role

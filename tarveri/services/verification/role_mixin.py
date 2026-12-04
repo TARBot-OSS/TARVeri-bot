@@ -69,6 +69,9 @@ class RoleManagementMixin(BaseVerificationMixin):
             if target_name in FACULTY_ROLE_NAMES:
                 if any(r_upper == lvl.upper() for lvl in STUDY_LEVEL_ROLE_NAMES):
                     return False
+                # Aliases too: "Pre-U Student" is Foundation, never the CPUS faculty
+                if any(r_upper == a.strip().upper() for al in STUDY_LEVEL_ALIASES.values() for a in al):
+                    return False
                 if any(r_upper == c.upper() for c in CAMPUS_ROLE_NAMES):
                     return False
                 if r_upper == ALUMNI_ROLE_NAME.upper():

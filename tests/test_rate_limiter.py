@@ -86,3 +86,13 @@ def test_rate_limiter_capacity_cleanup_trigger():
     assert not limiter.is_rate_limited(999)
     # Expired keys should have been purged
     assert len(limiter._attempts) < 5
+
+
+def test_rate_limiter_evicts_oldest_when_over_capacity():
+    limiter = RateLimiter(max_attempts=3, window_seconds=60, max_tracked_users=3)
+    for uid in (1, 2, 3, 4):
+        limiter.record_attempt(uid)
+
+    assert len(limiter._attempts) <= 3
+    assert 1 not in limiter._attempts
+    assert 4 in limiter._attempts

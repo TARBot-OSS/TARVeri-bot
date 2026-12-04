@@ -67,3 +67,18 @@ async def test_command_tree_matches_snapshot():
 
     assert SNAPSHOT_PATH.exists(), "Snapshot missing: run with TARVERI_UPDATE_SNAPSHOT=1"
     assert rendered == SNAPSHOT_PATH.read_text(encoding="utf-8")
+
+
+async def test_bot_shares_role_manager_and_cancels_startup_healing(tmp_path):
+    import asyncio
+
+    from tarveri.bot import TARVeriBot
+    from tarveri.config import Settings
+
+    bot = TARVeriBot(Settings(bot_token="t", id_hash_secret="s", db_path=str(tmp_path / "bot.db")))
+    assert bot.guest_service.role_manager is bot.service.role_manager
+
+    bot._startup_healing_task = asyncio.create_task(asyncio.sleep(3600))
+    await bot.close()
+    await asyncio.sleep(0)
+    assert bot._startup_healing_task.cancelled()

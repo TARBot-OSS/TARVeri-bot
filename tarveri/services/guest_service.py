@@ -144,11 +144,8 @@ class GuestService:
         if hasattr(ch, "permissions_for") and bot_member:
             bot_perms = ch.permissions_for(bot_member)
             can_view = getattr(bot_perms, "view_channel", True)
-            can_thread = (
-                getattr(bot_perms, "create_private_threads", False)
-                or getattr(bot_perms, "create_public_threads", False)
-                or getattr(bot_perms, "manage_threads", False)
-            )
+            # open_guest_review_ticket only creates private threads
+            can_thread = getattr(bot_perms, "create_private_threads", False)
             can_send = getattr(bot_perms, "send_messages", True) or getattr(bot_perms, "send_messages_in_threads", True)
             if not (can_view and can_thread and can_send):
                 return False
@@ -335,9 +332,7 @@ class GuestService:
         for ch in getattr(guild, "text_channels", []):
             if hasattr(ch, "permissions_for") and bot_member:
                 perms = ch.permissions_for(bot_member)
-                if getattr(perms, "view_channel", False) and (
-                    getattr(perms, "create_private_threads", False) or getattr(perms, "manage_threads", False)
-                ):
+                if getattr(perms, "view_channel", False) and getattr(perms, "create_private_threads", False):
                     return ch
 
         return None
@@ -632,7 +627,11 @@ class GuestService:
                 else f"<@&{getattr(admin_role, 'id', 0)}>"
             )
             return role_mention, []
-        if getattr(guild, "owner_id", None) and isinstance(guild.owner_id, int):
+        if (
+            getattr(guild, "owner_id", None)
+            and isinstance(guild.owner_id, int)
+            and guild.owner_id not in (exclude_ids or set())
+        ):
             return f"<@{guild.owner_id}>", [guild.owner_id]
         return "@Staff", []
 
@@ -917,6 +916,10 @@ class GuestService:
             except (discord.NotFound, discord.HTTPException):
                 applicant_member = None
 
+        if applicant_member is None:
+            await self.db.reopen_guest_ticket(ticket_id)
+            return False, "❌ Applicant is no longer in the server; the guest role could not be assigned."
+
         if applicant_member:
             try:
                 await applicant_member.add_roles(guest_role, reason=f"TARVeri: Guest approved by {admin_user}")
@@ -930,7 +933,7 @@ class GuestService:
                     f"🎉 **Congratulations!** Your guest application to **{guild.name}** has been approved by staff.\n"
                     f"You have been granted the **{guest_role.name}** role. Welcome to the server!"
                 )
-            except discord.Forbidden:
+            except discord.HTTPException:
                 pass
 
         # 2. Update referral code status
@@ -985,7 +988,7 @@ class GuestService:
                     f"⚠️ Your guest access application to **{guild.name}** was not approved.\n"
                     f"**Reason:** {reject_reason}"
                 )
-            except discord.Forbidden:
+            except discord.HTTPException:
                 pass
 
             # 2. Kick member
@@ -1269,6 +1272,15 @@ class GuestService:
 
         referrer_id = ticket.get("referrer_id")
         if referrer_id:
+            # Keep a present referrer's access while they still have another open ticket under this parent
+            if guild.get_member(referrer_id) is not None:
+                for other in await self.db.list_guest_tickets(guild.id, status="OPEN", limit=100):
+                    if other.get("ticket_id") == ticket.get("ticket_id") or other.get("referrer_id") != referrer_id:
+                        continue
+                    other_thread = await self._get_or_fetch_thread(guild, other.get("channel_id"))
+                    other_parent = getattr(other_thread, "parent", None)
+                    if other_parent is not None and getattr(other_parent, "id", None) == getattr(parent_ch, "id", None):
+                        return
             target_ref = guild.get_member(referrer_id) or discord.Object(id=referrer_id)
             try:
                 res = parent_ch.set_permissions(target_ref, overwrite=None, reason="TARVeri: Review ticket closed")
@@ -1292,6 +1304,7 @@ class GuestService:
         referrer_close_reason = "Referring student banned from server" if is_ban else "Referring student left server"
 
         # 1. Clean up active review threads and channel permissions in real time
+        open_applicant_ticket = None
         try:
             open_applicant_ticket = await self.db.get_open_guest_ticket_for_applicant(guild.id, user.id)
             if open_applicant_ticket:
@@ -1325,7 +1338,7 @@ class GuestService:
                 await self._cleanup_channel_overwrites(guild, open_applicant_ticket)
 
             # Check open tickets referred by this user
-            open_referred = await self.db.list_guest_tickets(guild.id, status="OPEN")
+            open_referred = await self.db.list_guest_tickets(guild.id, status="OPEN", limit=100)
             for t in open_referred:
                 if t.get("referrer_id") == user.id:
                     thread_id = t.get("channel_id")
@@ -1369,6 +1382,11 @@ class GuestService:
             guild.id, user.id, close_reason=referrer_close_reason
         )
         revoked_referrals = await self.db.revoke_active_referrals_for_user(guild.id, user.id, status=revocation_status)
+        # The departed applicant's PENDING_APPROVAL code belongs to the referrer; release it from pending
+        if open_applicant_ticket and open_applicant_ticket.get("referral_code"):
+            await self.db.update_referral_code_status(
+                open_applicant_ticket["referral_code"], guild.id, revocation_status
+            )
 
         action_type = "GUEST_REVOKED_ON_BAN" if is_ban else "GUEST_REVOKED_ON_LEAVE"
         action_verb = "banned from" if is_ban else "left / was removed from"
@@ -1479,6 +1497,7 @@ class GuestService:
                         thread,
                         reason="TARVeri: Guest role was already granted to applicant",
                     )
+                await self._cleanup_channel_overwrites(guild, t)
 
                 await self.db.log(
                     "INFO",
@@ -1536,6 +1555,8 @@ class GuestService:
                     close_reason="Review thread was deleted during maintenance",
                     only_if_open=True,
                 )
+                if t.get("referral_code"):
+                    await self.db.update_referral_code_status(t["referral_code"], guild.id, "EXPIRED")
                 summary["reconciled_tickets"] += 1
 
         # 3. Check active referral codes whose creators left during maintenance
@@ -1614,7 +1635,8 @@ class GuestService:
             admin_has_replied = False
             if hasattr(thread, "history"):
                 try:
-                    async for msg in thread.history(limit=50, oldest_first=False):
+                    # Only replies since the last ping reset the timer
+                    async for msg in thread.history(limit=50, after=last_ping_dt, oldest_first=False):
                         if msg.author.bot:
                             continue
                         if msg.author.id == t["applicant_id"] or msg.author.id == t.get("referrer_id"):

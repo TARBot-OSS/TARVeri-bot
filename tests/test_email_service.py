@@ -995,3 +995,34 @@ async def test_email_bounce_detection(tmp_path):
             assert mock_endpoint.call_count == 0
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_send_keeps_concurrent_newer_otp():
+    settings = Settings(bot_token="t", id_hash_secret="s", enable_email_verification=True)
+    svc = EmailService(settings, mock_smtp=True)
+    newer = MagicMock()
+
+    async def fail_after_replacement(**kwargs):
+        svc._pending_otps[1] = newer  # a concurrent request replaced our pending OTP
+        return False
+
+    with patch.object(svc, "_send_otp_email_async", side_effect=fail_after_replacement):
+        res = await svc.generate_and_send_otp(1, "24WMD01234", "24wmd01234@student.tarc.edu.my", server_name="S")
+
+    assert res["success"] is False
+    assert svc._pending_otps[1] is newer
+
+
+@pytest.mark.asyncio
+async def test_bounce_handler_survives_encryption_failure():
+    settings = Settings(bot_token="t", id_hash_secret="s", enable_email_verification=True)
+    db = MagicMock()
+    db.record_bounced_email = AsyncMock()
+    svc = EmailService(settings, db=db, mock_smtp=True)
+
+    with patch.object(svc, "encrypt_student_email", side_effect=ValueError("bad key")):
+        await svc._handle_bounce_detected("x@student.tarc.edu.my", "550", "User unknown")
+
+    db.record_bounced_email.assert_not_called()
+    assert svc._last_bounce_info == "User unknown"

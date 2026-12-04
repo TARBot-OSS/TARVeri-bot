@@ -109,7 +109,7 @@ class OutageService:
                 writer.close()
                 try:
                     await writer.wait_closed()
-                except (OSError, asyncio.CancelledError) as exc:
+                except OSError as exc:
                     logger.debug("Socket wait_closed ignored in network probe: %s", exc)
                 latency_ms = (time.monotonic() - t0) * 1000.0
                 self._last_probe_success = True
@@ -224,6 +224,8 @@ class OutageService:
                     remaining = max(0.0, self.timeout_seconds - elapsed)
 
                     reachable, latency = await self.check_connectivity(timeout=2.0)
+                    if self._disconnected_at is None:
+                        continue  # gateway reconnected during the probe
                     probe_desc = f"Internet: {'Reachable (' + str(round(latency, 1)) + 'ms)' if reachable else 'Unreachable / Offline'}"
 
                     # Trigger outage warning if internet is offline OR if disconnect has persisted past alert_grace_seconds
