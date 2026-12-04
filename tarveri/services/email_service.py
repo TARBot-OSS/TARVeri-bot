@@ -299,7 +299,9 @@ class EmailService:
                     logger.debug("Failed enqueueing email to DLQ: %s", dlq_err)
 
             async with self._lock:
-                self._pending_otps.pop(user_id, None)
+                # A concurrent request may have replaced our entry; only drop our own
+                if self._pending_otps.get(user_id) is pending:
+                    self._pending_otps.pop(user_id, None)
             if self._last_bounce_info:
                 return {
                     "success": False,
@@ -506,9 +508,9 @@ class EmailService:
             f"🚫 SMTP bounce detected for {mask_email(to_email)} (Code: {bounce_code}, Reason: {bounce_reason})"
         )
         if self.db and hasattr(self.db, "record_bounced_email"):
-            e_hash = self.hash_student_email(to_email)
-            e_enc = self.encrypt_student_email(to_email)
             try:
+                e_hash = self.hash_student_email(to_email)
+                e_enc = self.encrypt_student_email(to_email)
                 b_code_int = int(bounce_code) if bounce_code and bounce_code.isdigit() else 550
                 await self.db.record_bounced_email(
                     email_hash=e_hash,

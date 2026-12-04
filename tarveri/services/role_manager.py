@@ -105,6 +105,10 @@ class RoleManager:
                     "reason": reason,
                 }
                 if permissions is not None:
+                    # Discord rejects (403) a role granting permissions the bot lacks; drop those bits
+                    bot_perms = getattr(guild.me, "guild_permissions", None)
+                    if isinstance(bot_perms, discord.Permissions) and not bot_perms.administrator:
+                        permissions = permissions & bot_perms
                     create_kwargs["permissions"] = permissions
 
                 role = await guild.create_role(**create_kwargs)

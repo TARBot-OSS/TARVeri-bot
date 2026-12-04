@@ -97,3 +97,18 @@ async def test_storage_guard_lifecycle(mock_settings):
     service.stop()
     assert service._running is False
     assert service._task is None
+
+
+@pytest.mark.asyncio
+async def test_self_heal_prunes_before_truncating_wal(mock_settings):
+    from unittest.mock import AsyncMock
+
+    db = MagicMock()
+    calls: list[str] = []
+    db.prune_audit_logs = AsyncMock(side_effect=lambda **kw: calls.append("prune"))
+    db.checkpoint_wal = AsyncMock(side_effect=lambda **kw: calls.append(f"checkpoint:{kw.get('mode')}"))
+    service = StorageGuardService(db=db, settings=mock_settings)
+
+    await service._self_heal_storage()
+
+    assert calls[:2] == ["prune", "checkpoint:TRUNCATE"]

@@ -24,7 +24,7 @@ from tarveri.config import (
     resolve_faculty_role,
     resolve_study_level_role,
 )
-from tarveri.utils import format_ticket_seq, parse_ticket_seq, schedule_ttl_delete
+from tarveri.utils import format_ticket_seq, parse_db_timestamp, parse_ticket_seq, schedule_ttl_delete
 
 logger = logging.getLogger("tarveri")
 
@@ -841,6 +841,8 @@ class AdminUserCommands:
                 timestamp=datetime.now(get_configured_tz()),
             )
             for act in actions:
+                created_dt = parse_db_timestamp(act["created_at"])
+                created_str = f"<t:{int(created_dt.timestamp())}:R>" if created_dt else f"`{act['created_at']}`"
                 status_emoji = "⏳" if act["status"] == "PENDING" else ("✅" if act["status"] == "APPROVED" else "❌")
                 embed.add_field(
                     name=f"{status_emoji} `{act['action_id']}` — {act['action_type']}",
@@ -848,7 +850,7 @@ class AdminUserCommands:
                         f"• **Status**: `{act['status']}`\n"
                         f"• **Affected**: {len(act['user_ids'])} members\n"
                         f"• **Reason**: {act['reason']}\n"
-                        f"• **Created**: <t:{int(datetime.fromisoformat(act['created_at']).timestamp())}:R>"
+                        f"• **Created**: {created_str}"
                     ),
                     inline=False,
                 )

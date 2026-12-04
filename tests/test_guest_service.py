@@ -723,10 +723,13 @@ async def test_ticket_escalation_lifecycle(tmp_path):
     parent_channel.create_thread = AsyncMock(return_value=thread)
     guild.get_thread.return_value = thread
 
-    # History generator helper with no admin messages
-    async def empty_history(*args, **kwargs):
-        if False:
-            yield None
+    # Staff reply that predates the last ping: only visible when history is not bounded by `after`
+    old_staff_msg = MagicMock()
+    old_staff_msg.author = MagicMock(bot=False, id=777)
+
+    async def empty_history(*args, after=None, **kwargs):
+        if after is None:
+            yield old_staff_msg
 
     thread.history = empty_history
 
@@ -1446,3 +1449,98 @@ async def test_bare_lowercase_referral_code_is_consumed_once(tmp_path):
     ok2, _, _ = await service.open_guest_review_ticket(guild=guild, applicant=applicant2, referral_code=bare)
     assert ok2 is False
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_pending_approval_referral_revoke_expire_and_revert(tmp_path):
+    db = Database(str(tmp_path / "pending_ref.db"))
+    await db.connect()
+    past = "2000-01-01 00:00:00"
+    future = "2999-01-01 00:00:00"
+
+    # Revoking a referrer's codes also covers PENDING_APPROVAL
+    await db.create_referral_code("TAR-PEND01", 1, 10, future)
+    await db.update_referral_code_status("TAR-PEND01", 1, "PENDING_APPROVAL", used_by_discord_id=20)
+    assert await db.revoke_active_referrals_for_user(1, 10, status="LEFT_SERVER") == 1
+    assert (await db.get_referral_code("TAR-PEND01", 1))["status"] == "LEFT_SERVER"
+
+    # Expired PENDING_APPROVAL expires only once its ticket is no longer OPEN
+    await db.create_referral_code("TAR-PEND02", 1, 11, past)
+    await db.update_referral_code_status("TAR-PEND02", 1, "PENDING_APPROVAL", used_by_discord_id=21)
+    ticket_id = await db.create_guest_ticket(1, 21, 5001, referrer_id=11, referral_code="TAR-PEND02")
+    await db.cleanup_expired_referrals()
+    assert (await db.get_referral_code("TAR-PEND02", 1))["status"] == "PENDING_APPROVAL"
+    await db.close_guest_ticket(ticket_id, "EXPIRED")
+    await db.cleanup_expired_referrals()
+    assert (await db.get_referral_code("TAR-PEND02", 1))["status"] == "EXPIRED"
+
+    # Reverting to ACTIVE clears the stale claim
+    await db.create_referral_code("TAR-PEND03", 1, 12, future)
+    await db.update_referral_code_status("TAR-PEND03", 1, "PENDING_APPROVAL", used_by_discord_id=22)
+    await db.update_referral_code_status("TAR-PEND03", 1, "ACTIVE")
+    rec = await db.get_referral_code("TAR-PEND03", 1)
+    assert (rec["status"], rec["used_by_discord_id"], rec["used_at"]) == ("ACTIVE", None, None)
+
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_guest_channel_owner_and_applicant_edge_cases(tmp_path):
+    db = Database(str(tmp_path / "guest_edges.db"))
+    await db.connect()
+    service = GuestService(MagicMock(spec=discord.Client), db, admin_role_name="TARVeri Admin")
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 42
+    guild.name = "Edge Guild"
+    guild.roles = []
+    guild.members = []
+    guild.owner_id = 900
+    guild.me = MagicMock()
+
+    # Public-thread permission alone is not enough: tickets are private threads
+    ch = MagicMock(spec=discord.TextChannel)
+    ch.name = "guest-tickets"
+    ch.overwrites = {}
+    ch.permissions_for.return_value = MagicMock(
+        view_channel=True, send_messages=True, create_private_threads=False, create_public_threads=True
+    )
+    assert service.is_channel_accessible_for_guest_threads(ch, guild) is False
+
+    # Owner fallback respects exclude_ids
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(service, "get_admin_role", AsyncMock(return_value=None), raising=False)
+        mp.setattr(service, "get_admin_role_or_fallback", AsyncMock(return_value=None), raising=False)
+        mentions, ids = await service.get_target_admin_mentions_batch(guild, exclude_ids={900})
+    assert 900 not in ids
+    assert "<@900>" not in mentions
+
+    # Approving when the applicant has left reopens the ticket instead of claiming success
+    ticket_id = await db.create_guest_ticket(42, 501, 7001, reason="x")
+    ticket = await db.get_guest_ticket_by_id(ticket_id)
+    service.get_or_create_guest_role = AsyncMock(return_value=MagicMock(name="Guest"))
+    guild.get_member.return_value = None
+    guild.fetch_member = AsyncMock(side_effect=discord.NotFound(MagicMock(status=404), "gone"))
+    ok, msg = await service.approve_guest_application(ticket, guild, MagicMock(id=1))
+    assert ok is False
+    assert (await db.get_guest_ticket_by_id(ticket_id))["status"] == "OPEN"
+
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_role_manager_drops_permissions_bot_lacks():
+    from tarveri.services.role_manager import RoleManager
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 7
+    guild.roles = []
+    guild.me = MagicMock(guild_permissions=discord.Permissions(manage_roles=True, connect=True))
+    guild.create_role = AsyncMock(return_value=MagicMock(spec=discord.Role))
+    rm = RoleManager(AsyncMock())
+
+    wanted = discord.Permissions(connect=True, speak=True)
+    await rm.get_or_create_role(guild, "Guest(Approved)", lambda roles: None, permissions=wanted)
+    granted = guild.create_role.call_args.kwargs["permissions"]
+    assert granted.connect is True
+    assert granted.speak is False

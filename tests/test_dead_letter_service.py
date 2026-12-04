@@ -296,3 +296,39 @@ async def test_missing_smtp_credentials_fail_instead_of_faking_success():
     assert res["success"] is False
     assert svc.sent_emails == []
     assert svc.get_pending_otp(5) is None
+
+
+@pytest.mark.asyncio
+async def test_dlq_outage_without_targets_is_resolved_not_dead():
+    settings = Settings(bot_token="fake_token", id_hash_secret="0123456789abcdef0123456789abcdef")
+    bot = MagicMock()
+    bot.is_ready = MagicMock(return_value=True)
+    dlq_svc = DeadLetterQueueService(bot=bot, db=MagicMock(), settings=settings)
+
+    ok, note = await dlq_svc._process_outage_item({"metadata": {}}, {"alert_type": "OUTAGE_STARTED"})
+
+    assert ok is True
+    assert "No hoster_discord_id or guild_id" in note
+
+
+@pytest.mark.asyncio
+async def test_dlq_process_queue_is_serialized():
+    import asyncio
+
+    settings = Settings(bot_token="fake_token", id_hash_secret="0123456789abcdef0123456789abcdef")
+    dlq_svc = DeadLetterQueueService(bot=MagicMock(), db=MagicMock(), settings=settings)
+    active = 0
+    max_active = 0
+
+    async def fake_locked(queue_type, force_all):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0)
+        active -= 1
+        return {}
+
+    dlq_svc._process_queue_locked = fake_locked
+    await asyncio.gather(dlq_svc.process_queue(force_all=True), dlq_svc.process_queue())
+
+    assert max_active == 1

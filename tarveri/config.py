@@ -788,10 +788,12 @@ class DailyRotatingFileHandler(logging.Handler):
                 self._stream.close()
             except OSError:
                 pass
-        self.current_date_str = date_str
-        self._current_file_path = os.path.join(self.logs_dir, f"{self.prefix}-{date_str}.log")
+            self._stream = None
+        file_path = os.path.join(self.logs_dir, f"{self.prefix}-{date_str}.log")
         os.makedirs(self.logs_dir, exist_ok=True)
-        self._stream = open(self._current_file_path, "a", encoding=self.encoding)
+        self._stream = open(file_path, "a", encoding=self.encoding)
+        self._current_file_path = file_path
+        self.current_date_str = date_str
 
     def emit(self, record: logging.LogRecord) -> None:
         self.acquire()

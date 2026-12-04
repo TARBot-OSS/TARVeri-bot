@@ -2076,3 +2076,166 @@ async def test_mass_revocation_rechecks_members_before_stripping(tmp_path):
             m.remove_roles.assert_not_called()
     finally:
         await db.close()
+
+
+def _role(name, rid=0, position=5):
+    r = MagicMock(spec=discord.Role)
+    r.id, r.name, r.position, r.managed = rid, name, position, False
+    r.is_default.return_value = False
+    r.delete = AsyncMock()
+    r.members = []
+    return r
+
+
+def _bot_guild(gid=4242):
+    guild = MagicMock(spec=discord.Guild)
+    guild.id, guild.name = gid, "Batch3 Guild"
+    guild.me = MagicMock()
+    guild.me.guild_permissions.manage_roles = True
+    guild.me.top_role = MagicMock(position=50)
+    return guild
+
+
+@pytest.mark.asyncio
+async def test_reconcile_duplicate_roles_keeps_duplicate_when_migration_fails(tmp_path):
+    guild = _bot_guild()
+    primary, dup = _role("FOCS", 1001, 15), _role("focs", 1002, 2)
+    member = MagicMock(spec=discord.Member)
+    member.roles = [dup]
+    member.add_roles = AsyncMock(side_effect=discord.HTTPException(MagicMock(status=500), "boom"))
+    member.remove_roles = AsyncMock()
+    primary.members, dup.members = [], [member]
+    guild.roles = [primary, dup]
+
+    db = Database(str(tmp_path / "dedup_fail.db"))
+    await db.connect()
+    try:
+        await db.record_bot_created_role(guild.id, 1002, "focs")
+        service = VerificationService(MagicMock(), db, "secret_123", RateLimiter())
+        stats = await service.reconcile_duplicate_roles(guild)
+        assert stats["failed"] == 1
+        member.remove_roles.assert_not_called()
+        dup.delete.assert_not_called()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_rollback_assigned_roles_matches_exact_names_only(tmp_path):
+    guild = _bot_guild()
+    focs, cs, kl = _role("FOCS"), _role("CS"), _role("KL Main Campus")
+    member = MagicMock(spec=discord.Member)
+    member.roles = [focs, cs, kl]
+    member.remove_roles = AsyncMock()
+    bot = MagicMock()
+    bot.get_guild.return_value = guild
+
+    service = VerificationService(bot, MagicMock(), "secret_123", RateLimiter())
+    service.get_or_fetch_member = AsyncMock(return_value=member)
+    sync = RoleSyncResult()
+    sync.verified_in.append((guild.id, guild.name, "FOCS, KL Main Campus"))
+    await service._rollback_assigned_roles(MagicMock(id=1), sync, "FOCS", None, None)
+
+    removed = member.remove_roles.call_args[0]
+    assert focs in removed and kl in removed
+    assert cs not in removed
+
+
+@pytest.mark.asyncio
+async def test_perform_verification_rolls_back_on_generic_db_error(tmp_path):
+    db = Database(str(tmp_path / "generic_db_err.db"))
+    await db.connect()
+    try:
+        service = VerificationService(MagicMock(), db, "secret_123", RateLimiter())
+        service._rollback_assigned_roles = AsyncMock()
+        granted = RoleSyncResult()
+        granted.verified_in.append((1, "G", "FOCS"))
+        service.assign_role_across_guilds = AsyncMock(return_value=granted)
+        service.get_mutual_guilds_for_user = AsyncMock(return_value=[MagicMock()])
+        user = MagicMock()
+        user.id = 70707
+        with patch.object(db, "record_verification", AsyncMock(side_effect=RuntimeError("disk I/O error"))):
+            response = await service.perform_verification(user, "23WMR11111")
+        service._rollback_assigned_roles.assert_awaited_once()
+        assert "recorded locally" not in response
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_same_id_reverification_preserves_extended_card_expiry(tmp_path):
+    db = Database(str(tmp_path / "keep_expiry.db"))
+    await db.connect()
+    try:
+        secret = "secret_123"
+        service = VerificationService(MagicMock(), db, secret, RateLimiter())
+        sid = "23WMR11111"
+        await db.record_verification(
+            80808, hash_student_id(sid, secret), "M", campus_code="W", level_code="R", card_expiry_date="2099-12-31"
+        )
+        user = MagicMock()
+        user.id = 80808
+        await service.perform_verification(user, sid)
+        assert (await db.get_verification_details(80808))["card_expiry_date"] == "2099-12-31"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_verified_members_keeps_db_campus_code(tmp_path):
+    guild = _bot_guild()
+    focs, pahang = _role("FOCS", position=10), _role("Pahang Branch", position=8)
+    guild.roles = [focs, pahang]
+    member = MagicMock(spec=discord.Member)
+    member.id = 90909
+    member.roles = [focs, pahang]
+    member.add_roles = AsyncMock()
+    guild.get_member.side_effect = lambda uid: member if uid == 90909 else None
+    bot = MagicMock()
+    bot.guilds = [guild]
+
+    db = Database(str(tmp_path / "keep_campus.db"))
+    await db.connect()
+    try:
+        await db.record_verification(90909, "hash_90909", "M", campus_code="K")
+        service = VerificationService(bot, db, "secret_123", RateLimiter())
+        await service.reconcile_verified_members(guild)
+        assert (await db.get_verification_details(90909))["campus_code"] == "K"
+    finally:
+        await db.close()
+
+
+def test_pre_u_student_alias_never_matches_cpus_faculty():
+    for name in ("Pre-U Student", "Pre-University Student"):
+        assert VerificationService._match_faculty_role_in_list([_role(name)], "CPUS") is None
+
+
+@pytest.mark.asyncio
+async def test_strip_all_roles_includes_configured_guest_role(tmp_path):
+    guild = _bot_guild()
+    custom_guest = _role("Campus Friends", position=3)
+    member = MagicMock(spec=discord.Member)
+    member.roles = [custom_guest]
+    member.remove_roles = AsyncMock()
+    db = MagicMock()
+    db.get_guild_settings = AsyncMock(return_value=(None, None, "Campus Friends", None, None, 0, 0, 0))
+    service = VerificationService(MagicMock(), db, "secret_123", RateLimiter())
+    removed = await service.strip_all_roles_in_guild(guild, member)
+    assert "Campus Friends" in removed
+
+
+@pytest.mark.asyncio
+async def test_backfill_branch_roles_uses_level_for_programme_code(tmp_path):
+    db = Database(str(tmp_path / "backfill_level.db"))
+    await db.connect()
+    try:
+        await db.record_verification(11111, "hash_11111", "M")
+        bot = MagicMock()
+        bot.guilds = []
+        service = VerificationService(bot, db, "secret_123", RateLimiter())
+        await service.backfill_branch_roles(guild=None, default_campus_code="W", default_level_code="D")
+        details = await db.get_verification_details(11111)
+        assert details["level_code"] == "D"
+        assert details["programme_code"] == "WMD"
+    finally:
+        await db.close()

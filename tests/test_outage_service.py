@@ -293,3 +293,50 @@ def test_settings_outage_watchdog_env_parsing(monkeypatch):
     monkeypatch.setenv("TARVERI_ENABLE_OUTAGE_WATCHDOG", "false")
     s2 = Settings.from_env()
     assert s2.enable_outage_watchdog is False
+
+
+@pytest.mark.asyncio
+async def test_outage_watchdog_skips_alert_when_reconnected_during_probe(tmp_path):
+    bot = MagicMock()
+    bot.is_closed = MagicMock(side_effect=[False, True])
+    bot.is_ready = MagicMock(return_value=True)
+    bot.close = AsyncMock()
+
+    db = Database(str(tmp_path / "outage_probe_race.db"))
+    await db.connect()
+
+    service = OutageService(bot, db, timeout_seconds=10, probe_interval=1)
+    service._disconnected_at = time.monotonic() - 15.0  # past timeout
+
+    async def probe_then_reconnect(timeout=2.0):
+        service.on_reconnect()
+        return False, None
+
+    with patch.object(service, "check_connectivity", side_effect=probe_then_reconnect):
+        with patch("asyncio.sleep", AsyncMock(return_value=None)):
+            await service._watchdog_loop()
+
+    bot.close.assert_not_called()
+    assert service._shutdown_triggered is False
+    assert service.alert_logged is False
+
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_outage_check_connectivity_propagates_cancellation(tmp_path):
+    import asyncio
+
+    bot = MagicMock()
+    db = Database(str(tmp_path / "outage_cancel.db"))
+    await db.connect()
+
+    service = OutageService(bot, db)
+    mock_writer = MagicMock()
+    mock_writer.wait_closed = AsyncMock(side_effect=asyncio.CancelledError())
+
+    with patch("asyncio.open_connection", AsyncMock(return_value=(MagicMock(), mock_writer))):
+        with pytest.raises(asyncio.CancelledError):
+            await service.check_connectivity(timeout=1.0)
+
+    await db.close()

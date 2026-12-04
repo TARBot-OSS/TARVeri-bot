@@ -155,6 +155,13 @@ class RandomTagCog(commands.Cog, name="RandomTag"):
         if not interaction.guild:
             await interaction.response.send_message("This command can only be used in a server.", ephemeral=True)
             return
+        # default_permissions is only a client-side default that server admins can override.
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if not perms or not (perms.manage_guild or perms.administrator):
+            await interaction.response.send_message(
+                "You need the Manage Server permission to use this command.", ephemeral=True
+            )
+            return
 
         config = await self.service.get_config(interaction.guild.id)
         status_emoji = "🟢 Enabled" if config["is_enabled"] else "🔴 Disabled"

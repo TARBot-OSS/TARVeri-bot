@@ -281,11 +281,12 @@ class VerificationService(
             if guild_obj:
                 member_obj = await self.get_or_fetch_member(guild_obj, user.id)
                 if member_obj:
+                    # Exact names only: a substring test would strip unrelated roles like "CS" or "KL"
+                    label_names = {part.strip() for part in r_label.split(",") if part.strip()}
                     roles_to_remove = [
                         r
                         for r in getattr(member_obj, "roles", [])
-                        if getattr(r, "name", "") in target_names
-                        or (isinstance(getattr(r, "name", None), str) and getattr(r, "name", "") in r_label)
+                        if getattr(r, "name", "") in target_names or getattr(r, "name", "") in label_names
                     ]
                     if roles_to_remove:
                         try:
@@ -465,12 +466,16 @@ class VerificationService(
                     student_id_hash=id_hash,
                     email_hash=final_email_hash,
                 )
+                # Keep an admin-extended expiry unless the user supplied a new date or none is stored
+                keep_expiry = not (raw_expiry_date and raw_expiry_date.strip()) and bool(
+                    existing_details and existing_details.get("card_expiry_date")
+                )
                 try:
                     await self.db.update_verification_details(
                         user.id,
                         campus_code=campus_code,
                         level_code=level_code,
-                        card_expiry_date=iso_expiry_date,
+                        card_expiry_date=None if keep_expiry else iso_expiry_date,
                         student_email_encrypted=email_encrypted,
                         student_email_hash=email_hash,
                         programme_code=info.programme_code,
@@ -543,7 +548,8 @@ class VerificationService(
                     return "⚠️ Verification failed due to a collision. Please try again or contact an admin."
                 except Exception as exc:
                     logger.critical("Failed to record verification in DB: %s", exc, exc_info=True)
-                    return "⚠️ Verification recorded locally, but a database error occurred. Contact an admin."
+                    await self._rollback_assigned_roles(user, sync_result, role_name, campus_role_name, level_role_name)
+                    return "⚠️ Verification could not be saved due to a database error. Please try again or contact an admin."
 
                 summary = self.format_role_summary(sync_result) or f"✅ You've been verified as **{role_name}**!"
 

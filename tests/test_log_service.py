@@ -330,3 +330,20 @@ def test_settings_log_rotator_env_parsing(monkeypatch):
     monkeypatch.setenv("TARVERI_ENABLE_LOG_ROTATOR", "false")
     s2 = Settings.from_env()
     assert s2.enable_log_rotator is False
+
+
+def test_daily_rotating_handler_failed_reopen_leaves_no_closed_stream(tmp_path):
+    from unittest.mock import patch
+
+    handler = DailyRotatingFileHandler(logs_dir=str(tmp_path / "logs"), prefix="t", tz_name="Asia/Kuala_Lumpur")
+    handler._open_stream("2026-09-10")
+
+    with patch("builtins.open", side_effect=OSError("disk full")), pytest.raises(OSError):
+        handler._open_stream("2026-09-11")
+
+    # Old stream was closed: it must not be reused, and the date must not advance so the next emit retries.
+    assert handler._stream is None
+    assert handler.current_date_str == "2026-09-10"
+    handler._open_stream("2026-09-11")
+    assert handler.current_date_str == "2026-09-11"
+    handler.close()

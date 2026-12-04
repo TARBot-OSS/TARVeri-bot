@@ -4,6 +4,7 @@ Student Unverification, Alumni Revocation, Blacklist, Security Alerts, and Mass 
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import re
@@ -249,6 +250,14 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
         if not guild or not member:
             return []
 
+        configured_guest = ""
+        try:
+            g_settings = await self.db.get_guild_settings(guild.id)
+            if g_settings and len(g_settings) > 2 and g_settings[2]:
+                configured_guest = str(g_settings[2]).strip().lower()
+        except Exception as exc:
+            logger.debug("Could not read guest role setting for %s: %s", guild.id, exc)
+
         roles_to_remove = [
             r
             for r in getattr(member, "roles", [])
@@ -257,6 +266,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
             or self._match_alumni_role_in_list([r]) is not None
             or bool(GUEST_ROLE_PATTERN.search(getattr(r, "name", "")))
+            or (configured_guest and str(getattr(r, "name", "")).strip().lower() == configured_guest)
         ]
 
         me = getattr(guild, "me", None)
@@ -426,6 +436,14 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
         """
         if not guild:
             return None
+        # Per-guild lock: concurrent alerts must not each create a #tarveri-log
+        locks = getattr(self, "_log_channel_locks", None)
+        if locks is None:
+            locks = self._log_channel_locks = {}
+        async with locks.setdefault(guild.id, asyncio.Lock()):
+            return await self._find_or_create_tarveri_log_channel(guild)
+
+    async def _find_or_create_tarveri_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
 
         # 1. First search for existing log channel by standard naming conventions
         target_names = {"tarveri-log", "tarveri_log", "tarveri-logs", "tarveri_logs"}

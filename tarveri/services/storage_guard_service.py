@@ -214,16 +214,16 @@ class StorageGuardService:
         logger.info("⚡ Storage guard self-healing initiated: truncating WAL and pruning old records/backups...")
 
         try:
-            # 1. Truncate SQLite WAL
-            await self.db.checkpoint_wal()
-        except Exception as e:
-            logger.warning(f"Storage guard failed to checkpoint WAL: {e}", exc_info=True)
-
-        try:
-            # 2. Prune old audit logs (keep 30 days)
+            # 1. Prune old audit logs (keep 30 days) first so the checkpoint below absorbs the delete
             await self.db.prune_audit_logs(older_than_days=30)
         except Exception as e:
             logger.warning(f"Storage guard failed to prune audit logs: {e}", exc_info=True)
+
+        try:
+            # 2. Checkpoint and truncate the SQLite WAL so the -wal file shrinks on disk
+            await self.db.checkpoint_wal(mode="TRUNCATE")
+        except Exception as e:
+            logger.warning(f"Storage guard failed to checkpoint WAL: {e}", exc_info=True)
 
         try:
             # 3. Rotate backups keeping only top 3

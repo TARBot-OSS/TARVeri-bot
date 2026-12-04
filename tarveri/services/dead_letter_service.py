@@ -55,6 +55,7 @@ class DeadLetterQueueService:
         self._wake_event = asyncio.Event()
         self._is_running = False
         self._last_purge_time: float = 0.0
+        self._process_lock = asyncio.Lock()
 
     @property
     def is_running(self) -> bool:
@@ -295,6 +296,11 @@ class DeadLetterQueueService:
         Processes pending and due items from the dead letter queue.
         Returns a summary dict of processed items: {'processed': N, 'resolved': N, 'failed': N, 'dead': N}.
         """
+        # Serialize periodic and manual retries so the same rows are never delivered twice.
+        async with self._process_lock:
+            return await self._process_queue_locked(queue_type, force_all)
+
+    async def _process_queue_locked(self, queue_type: str | None, force_all: bool) -> dict[str, int]:
         stats = {"processed": 0, "resolved": 0, "failed": 0, "dead": 0}
         if not self.db.is_connected:
             return stats
@@ -478,6 +484,8 @@ class DeadLetterQueueService:
 
         if delivered:
             return True, f"Delivered via {', '.join(notes)}"
+        if not hoster_id and not guild_id:
+            return True, "No hoster_discord_id or guild_id configured; outage logged in DLQ"
         return False, "Could not reach hoster or guild alert channels"
 
     # =========================================================================

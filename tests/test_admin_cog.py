@@ -1,5 +1,6 @@
 import os
-from unittest.mock import AsyncMock, MagicMock, call
+from datetime import timedelta, timezone
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import discord
 import pytest
@@ -16,6 +17,7 @@ from tarveri.cogs.admin_dashboard import (
 from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.verification_service import VerificationService
+from tarveri.utils import parse_db_timestamp
 
 
 def test_is_admin_or_has_role():
@@ -1087,11 +1089,17 @@ async def test_admin_mass_revocation_slash(tmp_path):
     inter_list.response.defer = AsyncMock()
     inter_list.followup.send = AsyncMock()
 
-    await cog.mass_revocation.callback(cog, inter_list, action="list")
+    # Configured tz far from the host's local tz: a naive parse would shift the timestamp.
+    far_tz = timezone(timedelta(hours=-11))
+    with patch("tarveri.utils.get_configured_tz", return_value=far_tz):
+        await cog.mass_revocation.callback(cog, inter_list, action="list")
     inter_list.followup.send.assert_called_once()
     embed = inter_list.followup.send.call_args[1]["embed"]
     assert "Mass Actions Queue" in embed.title
     assert action_id in embed.fields[0].name
+    staged = (await db.list_pending_mass_actions(guild_id=guild.id, limit=10))[0]
+    expected_ts = int(parse_db_timestamp(staged["created_at"], tz=far_tz).timestamp())
+    assert f"<t:{expected_ts}:R>" in embed.fields[0].value
 
     # 2. Approve action
     inter_app = MagicMock(spec=discord.Interaction)
