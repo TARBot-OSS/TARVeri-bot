@@ -602,9 +602,10 @@ class AdminUserCommands:
         if ticket is not None:
             parsed_seq = parse_ticket_seq(ticket)
             if parsed_seq is not None:
-                # 1. Search by guild-scoped sequence or DB ID
+                # 1. Search by guild-scoped sequence, then DB ID
                 ticket_data = await self.db.get_guest_ticket_by_seq(interaction.guild.id, parsed_seq)
-                if not ticket_data:
+                # DB ID fallback only for plain numbers; codes like "A0006" are always sequences.
+                if not ticket_data and str(ticket).strip().isdigit():
                     ticket_data = await self.db.get_guest_ticket_by_id(parsed_seq)
                     if ticket_data and ticket_data.get("guild_id") != interaction.guild.id:
                         ticket_data = None

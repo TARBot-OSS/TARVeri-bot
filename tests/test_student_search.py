@@ -118,3 +118,34 @@ async def test_name_search_modal_lists_matches_for_this_server_only():
     assert "<@99>" not in description
     assert kwargs["view"] is not None
     db.log.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_name_search_modal_chunks_guild_before_reading_members():
+    db = MagicMock()
+    db.get_email_verified_students = AsyncMock(return_value=[])
+    db.log = AsyncMock()
+    email_service = SimpleNamespace(
+        settings=SimpleNamespace(email_encryption_key="k"), decrypt_student_email=lambda c: c
+    )
+    cog = SimpleNamespace(bot=SimpleNamespace(email_service=email_service), db=db)
+    modal = StudentNameSearchModal(cog, MagicMock())
+    modal.name_query._value = "anyone"
+
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    interaction.guild = MagicMock(spec=discord.Guild)
+    interaction.guild.chunked = False
+    interaction.guild.chunk = AsyncMock()
+    interaction.guild.roles = []
+    interaction.guild.members = []
+    interaction.user = MagicMock(spec=discord.Member)
+    interaction.user.id = 7
+    interaction.user.roles = []
+
+    await modal.on_submit(interaction)
+
+    interaction.guild.chunk.assert_awaited_once()

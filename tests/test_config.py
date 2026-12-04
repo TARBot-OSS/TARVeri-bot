@@ -337,3 +337,21 @@ def test_student_email_rejects_malformed_domain(email):
 @pytest.mark.parametrize("email", ["a.b@student.tarc.edu.my", "x_y@tarc.edu.my", "q@sub-1.tarc.edu.my"])
 def test_student_email_accepts_valid_domains(email):
     assert is_valid_student_email(email) is True
+
+
+def test_role_resolvers_prefer_aliases_over_programme_code_heuristics():
+    from tarveri.config import resolve_campus_role, resolve_study_level_role
+
+    assert resolve_campus_role("KL") == "KL Main Campus"
+    assert resolve_campus_role("kl main campus") == "KL Main Campus"
+    assert resolve_campus_role("Penang") == "Penang Branch"
+    assert resolve_study_level_role("Dip") == "Diploma"
+    assert resolve_study_level_role("PhD") == "Postgraduate"
+    assert resolve_study_level_role("diploma") == "Diploma"
+    # Programme-code heuristics still apply to real codes.
+    assert resolve_campus_role("WMR") == "KL Main Campus"
+    assert resolve_campus_role("PKD") == "Penang Branch"
+    assert resolve_campus_role("WM") == "KL Main Campus"
+    assert resolve_campus_role("KA") == "Pahang Branch"
+    assert resolve_study_level_role("WMR") == "Degree"
+    assert resolve_study_level_role("PKD") == "Diploma"

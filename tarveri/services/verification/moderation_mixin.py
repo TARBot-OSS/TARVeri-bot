@@ -104,7 +104,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             return {
                 "success": False,
                 "error": "NOT_ALUMNI",
-                "message": f"{target_user.mention} is not currently registered as an Alumni.",
+                "message": f"{getattr(target_user, 'mention', f'<@{target_user.id}>')} is not currently registered as an Alumni.",
             }
 
         # Remove role in mutual guilds

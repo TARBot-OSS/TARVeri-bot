@@ -8,6 +8,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
 import pytest
 
 from tarveri.config import Settings
@@ -31,7 +32,7 @@ def mock_bot():
 def mock_service():
     service = MagicMock()
     service.perform_verification = AsyncMock(return_value="✅ Verified successfully!")
-    service.unverify_member = AsyncMock(return_value={"success": True, "guilds_updated": 2})
+    service.unverify_member = AsyncMock(return_value={"success": True, "guilds_count": 2})
     return service
 
 
@@ -560,5 +561,46 @@ async def test_console_service_session_timeout(mock_bot, mock_service, tmp_path)
     with patch("sys.stdout", captured):
         await console.handle_command("status")
     assert "[AUTH REQUIRED]" in captured.getvalue()
+
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_console_unverify_guild_count_lookup_normalized_guilds_and_tuple_broadcast(
+    mock_bot, mock_service, tmp_path
+):
+    from tarveri.config import hash_student_id
+
+    db = Database(str(tmp_path / "test.db"))
+    await db.connect()
+    settings = Settings(bot_token="test", id_hash_secret="secret123")
+    await db.record_verification(
+        discord_user_id=111222333444555666,
+        student_id_hash=hash_student_id("23WMD09867", "secret123"),
+        faculty_code="FOCS",
+    )
+    console = ConsoleService(mock_bot, db, mock_service, settings)
+    console.is_authenticated = True
+    console.authenticated_user = "admin"
+
+    async def run(cmd: str) -> str:
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            await console.handle_command(cmd)
+        return out.getvalue()
+
+    assert "across 2 guild(s)" in await run("unverify 999888777666555444 testing")
+    # Lowercase / hyphenated input normalizes to the stored hash.
+    assert "111222333444555666" in await run("lookup 23-wmd-09867")
+
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.send = AsyncMock()
+    guild = SimpleNamespace(id=5, name="G", member_count=None, owner=None, get_channel=lambda cid: channel)
+    mock_bot.guilds = [guild]
+    assert "Members: 0" in await run("guilds")
+
+    db.get_guild_settings = AsyncMock(return_value=(42, None, "Guest"))
+    assert "dispatched to 1 guild(s)" in await run("broadcast hello")
+    channel.send.assert_awaited_once()
 
     await db.close()

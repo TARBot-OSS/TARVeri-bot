@@ -1,4 +1,5 @@
-from unittest.mock import AsyncMock, MagicMock
+import os
+from unittest.mock import AsyncMock, MagicMock, call
 
 import discord
 import pytest
@@ -203,7 +204,8 @@ async def test_sync_commands_slash(tmp_path):
     await cog.sync_commands.callback(cog, interaction, clean_duplicates=True, guild_only=False)
     interaction.response.defer.assert_called_once()
     bot.tree.clear_commands.assert_called_once_with(guild=guild)
-    bot.tree.sync.assert_called()
+    # The cleared guild tree must be pushed, then the global one.
+    assert bot.tree.sync.await_args_list == [call(guild=guild), call()]
     assert "Successfully synced 2 command(s)" in interaction.followup.send.call_args[0][0]
 
     # 2. Guild-only sync
@@ -370,7 +372,7 @@ async def test_admin_stats_and_audit(tmp_path):
     interaction.followup.send.assert_called_once()
     audit_embed = interaction.followup.send.call_args[1]["embed"]
     assert "Audit Log Entries" in audit_embed.title
-    assert len(audit_embed.fields) == 1
+    assert "Audit test 1" in audit_embed.description
 
     # 4. Query audit with non-matching filter
     interaction.followup.send.reset_mock()
@@ -1374,3 +1376,159 @@ async def test_mass_revocation_view_targets_message_action_and_keeps_view_intact
         service.execute_approved_mass_revocation.assert_called_once_with(guild, "MREV-OLD", admin=admin_user)
     finally:
         await db.close()
+
+
+def _admin_interaction(guild):
+    admin_user = MagicMock(spec=discord.Member)
+    admin_user.guild_permissions.administrator = True
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = guild
+    interaction.user = admin_user
+    interaction.response.defer = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+@pytest.mark.asyncio
+async def test_admin_audit_fits_embed_limits_and_is_guild_scoped(tmp_path):
+    db = Database(str(tmp_path / "audit_limits.db"))
+    await db.connect()
+    cog = AdminCog(MagicMock(), db, MagicMock(), MagicMock(), admin_role_name="TARVeri Admin")
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 1
+    guild.name = "Mine"
+    other = MagicMock(spec=discord.Guild)
+    other.id = 2
+    other.name = "Other"
+
+    await db.log("INFO", "EV", "secret from other guild", guild=other, user_id=5)
+    for i in range(60):
+        await db.log("INFO", "EV", f"entry {i} " + "x" * 900, guild=guild, user_id=123456789012345678)
+
+    interaction = _admin_interaction(guild)
+    await cog.audit.callback(cog, interaction, limit=50)
+    embed = interaction.followup.send.call_args[1]["embed"]
+    assert len(embed.fields) <= 25
+    assert len(embed.description) <= 4096
+    assert len(embed) <= 6000
+    assert "secret from other guild" not in embed.description
+    assert "entry 59" in embed.description
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_admin_backup_restore_settings_scoped_confined_and_counted(tmp_path):
+    from types import SimpleNamespace
+
+    db = Database(str(tmp_path / "restore_cmd.db"))
+    await db.connect()
+    backup_dir = str(tmp_path / "bk")
+    bot = MagicMock()
+    bot.settings = SimpleNamespace(backup_dir=backup_dir, max_backups=5)
+    cog = AdminCog(bot, db, MagicMock(), MagicMock(), admin_role_name="TARVeri Admin")
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 10
+    await db.set_guild_welcome_channel(10, 100)
+    await db.set_guild_welcome_channel(20, 200)
+    path = await db.create_backup(backup_dir=backup_dir)
+    await db._conn.execute("DELETE FROM guild_settings;")
+    await db._conn.commit()
+
+    interaction = _admin_interaction(guild)
+    await cog.backup.callback(cog, interaction, action="restore_settings")
+    msg = interaction.followup.send.call_args[0][0]
+    assert "restored `1` guild settings" in msg
+    assert await db.get_guild_settings(20) is None  # other guild untouched
+
+    interaction = _admin_interaction(guild)
+    await cog.backup.callback(cog, interaction, action="restore_settings", backup_file=os.path.basename(path))
+    assert "restored `1` guild settings" in interaction.followup.send.call_args[0][0]
+
+    for bad in ("../restore_cmd.db", str(tmp_path / "restore_cmd.db"), "nope.db"):
+        interaction = _admin_interaction(guild)
+        await cog.backup.callback(cog, interaction, action="restore_settings", backup_file=bad)
+        assert interaction.followup.send.call_args[0][0].startswith("❌ Could not restore settings")
+        assert interaction.followup.send.call_args[1]["ephemeral"] is True
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_admin_close_ticket_code_does_not_fall_back_to_db_id(tmp_path):
+    db = Database(str(tmp_path / "close_code.db"))
+    await db.connect()
+    guest_service = MagicMock()
+    guest_service.close_guest_ticket_manually = AsyncMock(return_value=(True, "closed"))
+    cog = AdminCog(
+        MagicMock(), db, MagicMock(), MagicMock(), admin_role_name="TARVeri Admin", guest_service=guest_service
+    )
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 7
+    await db.create_guest_ticket(guild_id=7, applicant_id=1, channel_id=1, ticket_seq=1)  # ticket_id 1
+    await db.create_guest_ticket(guild_id=7, applicant_id=2, channel_id=2, ticket_seq=5)  # ticket_id 2
+
+    interaction = _admin_interaction(guild)
+    interaction.channel = None
+    await cog.close_ticket.callback(cog, interaction, reason="x", ticket="A0002")
+    guest_service.close_guest_ticket_manually.assert_not_called()
+    assert "No guest review ticket found" in interaction.followup.send.call_args[0][0]
+    await db.close()
+
+
+def _dashboard_view(service=None, db=None):
+    from types import SimpleNamespace
+
+    from tarveri.cogs.admin_dashboard_actions import DashboardActionsMixin
+
+    view = DashboardActionsMixin()
+    view.cog = SimpleNamespace(service=service, db=db, bot=SimpleNamespace(settings=SimpleNamespace(backup_dir="bk")))
+    view.update_message = AsyncMock()
+    view.build_backup_embed = AsyncMock(side_effect=lambda guild: discord.Embed())
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    interaction.guild = MagicMock(spec=discord.Guild)
+    interaction.guild.id = 77
+    interaction.guild.name = "G"
+    return view, interaction
+
+
+@pytest.mark.asyncio
+async def test_dashboard_diagnostics_restores_src_roles_once_and_reports_created():
+    service = MagicMock()
+    service.restore_src_roles = AsyncMock(return_value={"created": 3, "existing": 2})
+    service.reconcile_duplicate_roles = AsyncMock(return_value={})
+    service.diagnose_guild_permissions = MagicMock(return_value=[])
+    service.reconcile_verified_members = AsyncMock(return_value={"checked": 0, "restored": 0})
+    service.reconcile_alumni_members = AsyncMock(return_value={"checked": 0, "restored": 0})
+    db = MagicMock()
+    db.is_guild_src_roles_enabled = AsyncMock(return_value=True)
+    view, interaction = _dashboard_view(service, db)
+    view.cog.bot.guest_service = None
+
+    await view._on_run_diagnostics_now(interaction)
+
+    service.restore_src_roles.assert_awaited_once()
+    embed = view.update_message.call_args.kwargs["embed"]
+    src_field = next(f for f in embed.fields if "SRC" in f.name)
+    assert "**3**" in src_field.value
+
+
+@pytest.mark.asyncio
+async def test_dashboard_restore_settings_reports_count_not_raw_dict():
+    db = MagicMock()
+    db.restore_latest_guild_settings = AsyncMock(return_value={"restored_guilds": 1, "backup_file": "x.db"})
+    view, interaction = _dashboard_view(db=db)
+
+    await view._on_restore_settings_clicked(interaction)
+
+    db.restore_latest_guild_settings.assert_awaited_once_with(guild_id=77, backup_dir="bk")
+    description = view.update_message.call_args.kwargs["embed"].description
+    assert "`1`" in description
+    assert "{" not in description
+
+    db.restore_latest_guild_settings = AsyncMock(side_effect=ValueError("bad path"))
+    await view._on_restore_settings_clicked(interaction)
+    assert "bad path" in interaction.followup.send.call_args.args[0]
+    assert interaction.followup.send.call_args.kwargs["ephemeral"] is True
