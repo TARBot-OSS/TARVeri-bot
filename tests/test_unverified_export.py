@@ -111,3 +111,32 @@ async def test_dashboard_export_sends_embed_with_csv_and_logs():
     assert kwargs["file"].filename.endswith(".csv")
     db.log.assert_awaited_once()
     assert db.log.call_args.args[1] == "ADMIN_UNVERIFIED_EXPORT"
+
+
+@pytest.mark.asyncio
+async def test_dashboard_export_preview_field_fits_discord_limit():
+    db = MagicMock()
+    db.get_verified_user_ids = AsyncMock(return_value=set())
+    db.get_guild_settings = AsyncMock(return_value=(None, None, "Guest"))
+    db.log = AsyncMock()
+    guest = _role(50, "Guest")
+    guest_service = SimpleNamespace(find_guest_role=AsyncMock(return_value=guest))
+    view = DashboardActionsMixin()
+    view.cog = SimpleNamespace(db=db, bot=SimpleNamespace(guest_service=guest_service))
+    # 19-digit IDs, 4-digit day counts and the guest tag push 15 lines past 1024 chars.
+    members = [_member(10**18 + i, f"m{i}", 9000 + i, roles=[guest]) for i in range(40)]
+
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    interaction.guild = SimpleNamespace(id=9, chunked=True, members=members, filesize_limit=10 * 1024 * 1024)
+    interaction.user = SimpleNamespace(id=7)
+
+    await view._on_unverified_export_clicked(interaction)
+
+    field = interaction.followup.send.call_args.kwargs["embed"].fields[-1]
+    assert field.name == "Longest waiting"
+    assert len(field.value) <= 1024
+    assert field.value.endswith("more in the file.")

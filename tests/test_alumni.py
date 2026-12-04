@@ -481,3 +481,21 @@ async def test_alumni_role_allowed_when_email_required_but_not_enforced(tmp_path
         assert await service.sync_alumni_role_across_guilds(user_id, [guild]) == [guild.name]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_revoke_alumni_status_accepts_plain_discord_object(tmp_path):
+    db = Database(str(tmp_path / "alumni_object.db"))
+    await db.connect()
+    try:
+        bot = MagicMock(spec=discord.Client)
+        bot.guilds = []
+        service = VerificationService(
+            bot=bot, db=db, secret="s", rate_limiter=RateLimiter(max_attempts=5, window_seconds=60)
+        )
+        # AlumniRevokeModal passes discord.Object, which has no .mention.
+        res = await service.revoke_alumni_status(discord.Object(id=4242), admin=MagicMock())
+        assert res["error"] == "NOT_ALUMNI"
+        assert "<@4242>" in res["message"]
+    finally:
+        await db.close()

@@ -217,6 +217,8 @@ class StudentNameSearchModal(ui.Modal, title="🔎 Find Student by Name"):
         query = self.name_query.value.strip()
         records = await self.cog.db.get_email_verified_students()
         # Only this server's members: admins of one server cannot browse students of another.
+        if not interaction.guild.chunked:
+            await interaction.guild.chunk()
         member_ids = {m.id for m in interaction.guild.members}
         matches = search_students_by_name(query, records, email_service.decrypt_student_email, member_ids)
 

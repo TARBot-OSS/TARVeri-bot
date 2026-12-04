@@ -353,11 +353,12 @@ def resolve_campus_role(campus_code: str | None) -> str:
         return CAMPUS_ROLES[code_clean]
     if code_clean in CAMPUS_ROLE_NAMES:
         return code_clean
-    if len(code_clean) in (2, 3) and code_clean[0] in CAMPUS_ROLES:
-        return CAMPUS_ROLES[code_clean[0]]
+    # Names/aliases first: 'KL', 'Dip', 'PhD' must not fall into the programme-code heuristic.
     for campus_name, aliases in CAMPUS_ALIASES.items():
         if any(code_clean == a.upper() for a in aliases):
             return campus_name
+    if len(code_clean) in (2, 3) and code_clean[0] in CAMPUS_ROLES:
+        return CAMPUS_ROLES[code_clean[0]]
     return "KL Main Campus"
 
 
@@ -373,11 +374,12 @@ def resolve_study_level_role(level_code: str | None) -> str:
         return STUDY_LEVEL_ROLES[code_clean]
     if code_clean in STUDY_LEVEL_ROLE_NAMES:
         return code_clean
-    if len(code_clean) == 3 and code_clean[2] in STUDY_LEVEL_ROLES:
-        return STUDY_LEVEL_ROLES[code_clean[2]]
+    # Names/aliases first: 'KL', 'Dip', 'PhD' must not fall into the programme-code heuristic.
     for lvl_name, aliases in STUDY_LEVEL_ALIASES.items():
         if any(code_clean == a.upper() for a in aliases):
             return lvl_name
+    if len(code_clean) == 3 and code_clean[2] in STUDY_LEVEL_ROLES:
+        return STUDY_LEVEL_ROLES[code_clean[2]]
     return "Degree"
 
 

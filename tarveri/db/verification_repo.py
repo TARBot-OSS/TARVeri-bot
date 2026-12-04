@@ -485,29 +485,29 @@ class VerificationRepoMixin(BaseRepoMixin):
         return row[0] if row else 0
 
     async def recent_audit(
-        self, limit: int = 10, offset: int = 0, event_type: str | None = None
+        self, limit: int = 10, offset: int = 0, event_type: str | None = None, guild_id: int | None = None
     ) -> list[tuple[str, str, str, str | None, int | None, str]]:
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
         await self.flush_audit_log()
 
+        clauses: list[str] = []
+        params: list[Any] = []
         if event_type:
-            cursor = await self._conn.execute(
-                """SELECT timestamp, level, event_type, guild_name, user_id, message
-                   FROM audit_log
-                   WHERE event_type = ?
-                   ORDER BY id DESC
-                   LIMIT ? OFFSET ?""",
-                (event_type, limit, offset),
-            )
-        else:
-            cursor = await self._conn.execute(
-                """SELECT timestamp, level, event_type, guild_name, user_id, message
-                   FROM audit_log
-                   ORDER BY id DESC
-                   LIMIT ? OFFSET ?""",
-                (limit, offset),
-            )
+            clauses.append("event_type = ?")
+            params.append(event_type)
+        if guild_id is not None:
+            clauses.append("guild_id = ?")
+            params.append(guild_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        cursor = await self._conn.execute(
+            f"""SELECT timestamp, level, event_type, guild_name, user_id, message
+               FROM audit_log
+               {where}
+               ORDER BY id DESC
+               LIMIT ? OFFSET ?""",
+            (*params, limit, offset),
+        )
         return await cursor.fetchall()
 
     async def get_user_audit_logs(

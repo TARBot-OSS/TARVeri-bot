@@ -89,7 +89,6 @@ class DashboardActionsMixin:
 
         is_src_enabled = await self.cog.db.is_guild_src_roles_enabled(guild.id)
         if is_src_enabled:
-            src_stats = await self.cog.service.restore_src_roles(guild)
             src_msg = f"• Restored **{src_stats.get('created', 0)}** missing SRC role(s) ({src_stats.get('existing', 0)} existing)"
         else:
             src_msg = "• *Disabled for this server (use 'Toggle SRC Roles' or `/admin src enable`)*"
@@ -224,8 +223,15 @@ class DashboardActionsMixin:
             waited = f"{days}d in server" if days is not None else "join date unknown"
             tag = " · 🎫 Guest" if u.is_guest else ""
             preview.append(f"<@{u.discord_user_id}> (`{u.discord_user_id}`) · {waited}{tag}")
-        more = f"\n…and {len(rows) - 15} more in the file." if len(rows) > 15 else ""
-        embed.add_field(name="Longest waiting", value="\n".join(preview) + more, inline=False)
+        # Drop preview lines until they and the "…and N more" suffix fit Discord's 1024-char field limit.
+        shown = len(preview)
+        while True:
+            hidden = len(rows) - shown
+            value = "\n".join(preview[:shown] + ([f"…and {hidden} more in the file."] if hidden else []))
+            if len(value) <= 1024 or shown == 0:
+                break
+            shown -= 1
+        embed.add_field(name="Longest waiting", value=value, inline=False)
 
         base_name = f"unverified_{guild.id}_{now:%Y%m%d_%H%M}"
         limit = getattr(guild, "filesize_limit", None) or DEFAULT_UPLOAD_LIMIT
@@ -356,10 +362,21 @@ class DashboardActionsMixin:
 
     async def _on_restore_settings_clicked(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer()
-        restored = await self.cog.db.restore_latest_guild_settings()
+        settings = getattr(self.cog.bot, "settings", None)
+        backup_dir = (
+            settings.backup_dir if settings and isinstance(getattr(settings, "backup_dir", None), str) else "backups"
+        )
+        try:
+            restored = await self.cog.db.restore_latest_guild_settings(
+                guild_id=interaction.guild.id if interaction.guild else None, backup_dir=backup_dir
+            )
+        except (FileNotFoundError, ValueError) as e:
+            await interaction.followup.send(f"❌ Could not restore settings: {e}", ephemeral=True)
+            return
+        count = restored.get("restored_guilds", 0) if isinstance(restored, dict) else (restored or 0)
         embed = await self.build_backup_embed(interaction.guild)
-        if restored:
-            embed.description = f"✅ Restored `{restored}` guild settings record(s) from latest backup snapshot."
+        if count:
+            embed.description = f"✅ Restored `{count}` guild settings record(s) from latest backup snapshot."
         else:
             embed.description = "ℹ️ No previous settings backup found to restore."
         await self.update_message(interaction, embed=embed)

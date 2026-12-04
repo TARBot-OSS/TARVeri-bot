@@ -438,11 +438,25 @@ class AdminStatusCommands:
             schedule_ttl_delete(interaction, delay=90.0)
 
         elif action_val == "restore_settings":
-            if backup_file:
-                res = await self.db.restore_guild_settings_from_backup(backup_file)
-                count = res.get("restored_guilds", 0) if isinstance(res, dict) else 0
-            else:
-                count = await self.db.restore_latest_guild_settings()
+            settings = getattr(self.bot, "settings", None)
+            backup_dir = (
+                settings.backup_dir
+                if settings and isinstance(getattr(settings, "backup_dir", None), str)
+                else "backups"
+            )
+            guild_id = interaction.guild.id if interaction.guild else None
+            try:
+                if backup_file:
+                    res = await self.db.restore_guild_settings_from_backup(
+                        backup_file, guild_id=guild_id, backup_dir=backup_dir, restrict_to_backup_dir=True
+                    )
+                else:
+                    res = await self.db.restore_latest_guild_settings(guild_id=guild_id, backup_dir=backup_dir)
+            except (FileNotFoundError, ValueError) as e:
+                await interaction.followup.send(f"❌ Could not restore settings: {e}", ephemeral=True)
+                schedule_ttl_delete(interaction, delay=60.0)
+                return
+            count = res.get("restored_guilds", 0) if isinstance(res, dict) else (res or 0)
             if count:
                 await interaction.followup.send(
                     f"✅ **Successfully restored `{count}` guild settings records** from backup.",
@@ -625,28 +639,37 @@ class AdminStatusCommands:
 
         await interaction.response.defer(ephemeral=True)
 
-        logs = await self.db.recent_audit(limit=limit, event_type=event_type)
+        logs = await self.db.recent_audit(
+            limit=limit,
+            event_type=event_type,
+            guild_id=interaction.guild.id if interaction.guild else None,
+        )
         if not logs:
             await interaction.followup.send("ℹ️ No audit log records found.", ephemeral=True)
             schedule_ttl_delete(interaction, delay=60.0)
             return
 
+        # One line per entry in the description (max 4096 chars) keeps us under every embed limit.
+        lines: list[str] = []
+        budget = 3900
+        for timestamp, level, ev_type, guild_name, user_id, msg in logs:
+            user_str = f"<@{user_id}>" if user_id else "System"
+            guild_str = f" · {guild_name}" if guild_name and not interaction.guild else ""
+            line = f"`{timestamp}` **[{level}] {ev_type}** · {user_str}{guild_str}\n{' '.join(str(msg).split())}"
+            if len(line) > 300:
+                line = line[:299] + "…"
+            if len(line) + 1 > budget:
+                break
+            budget -= len(line) + 1
+            lines.append(line)
+
         embed = discord.Embed(
             title="📜 TARVeri — Audit Log Entries",
-            description=f"Showing the last **{len(logs)}** log event(s):",
+            description=f"Showing the last **{len(lines)}** log event(s):\n\n" + "\n".join(lines),
             color=discord.Color.dark_gray(),
         )
-
-        for log_row in logs:
-            timestamp, level, ev_type, guild_name, user_id, msg = log_row
-            guild_str = f"Guild: {guild_name}" if guild_name else "Global"
-            user_str = f"User: <@{user_id}>" if user_id else "System"
-
-            embed.add_field(
-                name=f"[{level}] {ev_type} • {timestamp}",
-                value=f"{msg}\n*{guild_str} | {user_str}*",
-                inline=False,
-            )
+        if len(lines) < len(logs):
+            embed.set_footer(text=f"{len(logs) - len(lines)} older entries hidden (Discord embed size limit).")
 
         await interaction.followup.send(embed=embed, ephemeral=True)
         schedule_ttl_delete(interaction, delay=90.0)
@@ -744,6 +767,9 @@ class AdminStatusCommands:
         try:
             if clean_duplicates and interaction.guild:
                 self.bot.tree.clear_commands(guild=interaction.guild)
+                if not guild_only:
+                    # Push the now-empty guild tree so Discord drops the duplicate guild copies.
+                    await self.bot.tree.sync(guild=interaction.guild)
 
             if guild_only and interaction.guild:
                 self.bot.tree.copy_global_to(guild=interaction.guild)

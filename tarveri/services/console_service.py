@@ -220,7 +220,7 @@ class ConsoleService(ConsoleCore):
         lines = [f"\n--- Connected Guilds ({len(self.bot.guilds)}) ---"]
         for g in self.bot.guilds:
             owner_tag = str(g.owner) if g.owner else "Unknown"
-            lines.append(f"• [{g.id}] {g.name:<30} | Members: {g.member_count:<5} | Owner: {owner_tag}")
+            lines.append(f"• [{g.id}] {g.name:<30} | Members: {g.member_count or 0:<5} | Owner: {owner_tag}")
         lines.append("------------------------------------------------")
         self.write_output("\n".join(lines))
 
@@ -260,7 +260,8 @@ class ConsoleService(ConsoleCore):
             user_id = int(query)
             details = await self.db.get_verification_details(user_id)
         else:
-            id_hash = hash_student_id(query, self.settings.id_hash_secret)
+            # Same normalization as verification, so the hash matches the stored one.
+            id_hash = hash_student_id(parse_student_id(query).student_id, self.settings.id_hash_secret)
             res = await self.db.get_verification_by_id_hash(id_hash)
             if res:
                 user_id = res[0]
@@ -343,7 +344,7 @@ class ConsoleService(ConsoleCore):
             reason=reason,
         )
         if res.get("success"):
-            g_count = res.get("guilds_updated", 0)
+            g_count = res.get("guilds_count", 0)
             self.write_output(f"[SUCCESS] User {user_id} unverified cleanly. Roles stripped across {g_count} guild(s).")
         else:
             self.write_output(f"[WARN] User {user_id} was not verified or could not be unverified.")
@@ -368,8 +369,12 @@ class ConsoleService(ConsoleCore):
         for guild in self.bot.guilds:
             target_chan = None
             settings = await self.db.get_guild_settings(guild.id)
-            if settings and settings.get("welcome_channel_id"):
-                target_chan = guild.get_channel(settings["welcome_channel_id"])
+            if isinstance(settings, dict):
+                welcome_id = settings.get("welcome_channel_id")
+            else:
+                welcome_id = settings[0] if settings else None
+            if welcome_id:
+                target_chan = guild.get_channel(welcome_id)
             if not target_chan:
                 target_chan = guild.system_channel
             if not target_chan:

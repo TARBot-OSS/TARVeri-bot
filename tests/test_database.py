@@ -1076,3 +1076,153 @@ async def test_legacy_duplicate_email_hashes_do_not_block_startup(tmp_path, capl
     )
     assert [r[0] for r in await cursor.fetchall()] == ["idx_verifications_email_hash"]
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_restore_full_database_from_gz_archive(tmp_path):
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    backup_dir = str(tmp_path / "backups")
+    await db.record_verification(9101, "hash_9101", "M")
+    await db.create_backup(backup_dir=backup_dir, subfolder="daily", max_backups=0)
+    archive = db.list_backups(backup_dir=backup_dir)[0]["path"]
+    assert archive.endswith(".gz")
+
+    await db.record_verification(9102, "hash_9102", "M")
+    await db.restore_full_database(archive)
+
+    assert db.is_connected
+    assert await db.total_verified() == 1
+    assert not [f for f in os.listdir(tmp_path) if f.startswith("tmp")]  # staged file cleaned up
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_restore_full_database_rejects_invalid_backup_and_keeps_live_db(tmp_path):
+    import gzip
+
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    await db.record_verification(9201, "hash_9201", "M")
+
+    junk = tmp_path / "junk.db"
+    junk.write_bytes(b"not a sqlite file at all")
+    bad_gz = tmp_path / "bad.db.gz"
+    with gzip.open(bad_gz, "wb") as f:
+        f.write(b"still not sqlite")
+
+    for bad in (junk, bad_gz):
+        with pytest.raises(ValueError):
+            await db.restore_full_database(str(bad))
+        assert db.is_connected
+        assert await db.total_verified() == 1
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_restore_guild_settings_restores_new_columns_and_admin_role_ids(tmp_path):
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    backup_dir = str(tmp_path / "backups")
+    await db.set_guild_welcome_channel(1, 11)
+    await db.set_guild_email_verification(1, True)
+    await db.set_guild_email_enforcement(1, True)
+    await db.set_guild_src_roles_enabled(1, True)
+    await db.set_guild_admin_role_id(1, 4242)
+    await db.set_guild_welcome_channel(2, 22)
+    path = await db.create_backup(backup_dir=backup_dir)
+
+    await db._conn.execute("DELETE FROM guild_settings;")
+    await db._conn.commit()
+    await db.load_admin_role_ids()
+    assert db.admin_role_ids == {}
+
+    res = await db.restore_guild_settings_from_backup(
+        os.path.basename(path), guild_id=1, backup_dir=backup_dir, restrict_to_backup_dir=True
+    )
+    assert res["restored_guilds"] == 1
+    assert await db.get_guild_settings(1) == (11, None, "Guest", None, None, 1, 1, 1)
+    assert await db.get_guild_settings(2) is None  # scoped to guild 1 only
+    assert db.admin_role_ids == {1: 4242}
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_restore_guild_settings_from_old_backup_without_new_columns(tmp_path):
+    old = tmp_path / "old.db"
+    with sqlite3.connect(old) as conn:
+        conn.execute(
+            "CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, welcome_channel_id INTEGER, "
+            "help_channel_id INTEGER, guest_role_name TEXT, review_channel_id INTEGER, admin_role_name TEXT, "
+            "updated_at TEXT)"
+        )
+        conn.execute("INSERT INTO guild_settings VALUES (5, 51, 52, 'G', 53, 'Adm', NULL)")
+
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    await db.set_guild_src_roles_enabled(5, True)
+    res = await db.restore_guild_settings_from_backup(str(old))
+    assert res["restored_guilds"] == 1
+    # Columns missing from the old backup keep their live values.
+    assert await db.get_guild_settings(5) == (51, 52, "G", 53, "Adm", 0, 0, 1)
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_restore_guild_settings_restricted_rejects_paths_outside_backup_dir(tmp_path):
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    outside = tmp_path / "outside.db"
+    with sqlite3.connect(outside) as conn:
+        conn.execute("CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, updated_at TEXT)")
+
+    sibling = tmp_path / "backups_evil"
+    sibling.mkdir()
+    (sibling / "x.db").write_bytes(outside.read_bytes())
+    for bad in (
+        str(outside),
+        "../outside.db",
+        str(tmp_path / "live.db"),
+        str(sibling / "x.db"),
+        "../backups_evil/x.db",
+    ):
+        with pytest.raises(ValueError):
+            await db.restore_guild_settings_from_backup(bad, backup_dir=str(backup_dir), restrict_to_backup_dir=True)
+    with pytest.raises(FileNotFoundError):
+        await db.restore_guild_settings_from_backup(
+            "missing.db", backup_dir=str(backup_dir), restrict_to_backup_dir=True
+        )
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_recent_audit_filters_by_guild(tmp_path):
+    from types import SimpleNamespace
+
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    await db.log("INFO", "EV", "guild one", guild=SimpleNamespace(id=1, name="One"))
+    await db.log("INFO", "EV", "guild two", guild=SimpleNamespace(id=2, name="Two"))
+    await db.log("INFO", "OTHER", "guild one other", guild=SimpleNamespace(id=1, name="One"))
+
+    assert [r[5] for r in await db.recent_audit(limit=10, guild_id=1)] == ["guild one other", "guild one"]
+    assert [r[5] for r in await db.recent_audit(limit=10, event_type="EV", guild_id=2)] == ["guild two"]
+    assert len(await db.recent_audit(limit=10)) == 3
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_get_guest_ticket_by_seq_never_matches_global_ticket_id(tmp_path):
+    db = Database(str(tmp_path / "live.db"))
+    await db.connect()
+    await db.create_guest_ticket(guild_id=2, applicant_id=1, channel_id=1, ticket_seq=1)  # ticket_id 1
+    other_id = await db.create_guest_ticket(guild_id=1, applicant_id=2, channel_id=2, ticket_seq=1)
+    assert other_id == 2
+
+    # Guild 1 has no sequence 2; the old query matched ticket_id 2 instead.
+    assert await db.get_guest_ticket_by_seq(1, 2) is None
+    found = await db.get_guest_ticket_by_seq(1, 1)
+    assert found is not None and found["ticket_id"] == other_id
+    await db.close()

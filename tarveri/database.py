@@ -14,6 +14,7 @@ import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
@@ -188,6 +189,23 @@ def rotate_backups(
                 logger.warning(f"Failed to remove root backup file '{path}': {e}")
 
     return all_deleted
+
+
+def _verify_sqlite_file(path: str) -> None:
+    """Raises ValueError unless `path` is a readable SQLite database that passes PRAGMA quick_check."""
+    with open(path, "rb") as f:
+        if f.read(16) != b"SQLite format 3\x00":
+            raise ValueError(f"'{path}' is not a SQLite database.")
+    try:
+        conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            result = conn.execute("PRAGMA quick_check;").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.DatabaseError as exc:
+        raise ValueError(f"'{path}' is not a valid SQLite database: {exc}") from exc
+    if not result or result[0] != "ok":
+        raise ValueError(f"'{path}' failed SQLite integrity check: {result}")
 
 
 def list_backups(backup_dir: str = "backups") -> list[dict[str, Any]]:
@@ -898,26 +916,42 @@ class Database(
         """Instance helper to list available database backups."""
         return list_backups(backup_dir=backup_dir)
 
-    async def restore_guild_settings_from_backup(self, backup_path: str, guild_id: int | None = None) -> dict[str, Any]:
+    async def restore_guild_settings_from_backup(
+        self,
+        backup_path: str,
+        guild_id: int | None = None,
+        backup_dir: str = "backups",
+        *,
+        restrict_to_backup_dir: bool = False,
+    ) -> dict[str, Any]:
         """
         Restores guild_settings from a specified backup database (.db or .gz archive) into the current active database.
         If guild_id is provided, only that guild's settings are restored; otherwise all guilds are restored.
+        With restrict_to_backup_dir (untrusted input, e.g. a Discord option), paths outside backup_dir raise ValueError.
         Returns a dictionary summarizing the restored settings.
         """
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
 
         candidate_path = backup_path
-        if not os.path.isabs(candidate_path) and not os.path.exists(candidate_path):
+        if not os.path.isabs(candidate_path) and (restrict_to_backup_dir or not os.path.exists(candidate_path)):
             for candidate in (
-                os.path.join("backups", candidate_path),
-                os.path.join("backups", "daily", candidate_path),
-                os.path.join("backups", "daily", "archives", candidate_path),
-                os.path.join("backups", "updates", candidate_path),
+                os.path.join(backup_dir, candidate_path),
+                os.path.join(backup_dir, "daily", candidate_path),
+                os.path.join(backup_dir, "daily", "archives", candidate_path),
+                os.path.join(backup_dir, "updates", candidate_path),
             ):
                 if os.path.exists(candidate):
                     candidate_path = candidate
                     break
+            else:
+                if restrict_to_backup_dir:
+                    candidate_path = os.path.join(backup_dir, candidate_path)
+
+        if restrict_to_backup_dir:
+            root = os.path.realpath(backup_dir)
+            if os.path.commonpath([root, os.path.realpath(candidate_path)]) != root:
+                raise ValueError(f"Backup file '{backup_path}' is outside the backup directory.")
 
         if not os.path.isfile(candidate_path):
             raise FileNotFoundError(f"Backup file not found at '{backup_path}'.")
@@ -944,21 +978,34 @@ class Database(
                 except OSError as exc:
                     logger.debug("Could not remove temp decompressed backup: %s", exc)
 
+    # Restorable guild_settings columns; older backups may lack the newer ones.
+    _GUILD_SETTINGS_RESTORE_COLUMNS = (
+        "guild_id",
+        "welcome_channel_id",
+        "help_channel_id",
+        "guest_role_name",
+        "review_channel_id",
+        "admin_role_name",
+        "require_email_verification",
+        "enforce_email_verification",
+        "enable_src_roles",
+        "admin_role_id",
+        "updated_at",
+    )
+
     async def _restore_guild_settings_from_db_file(self, db_path: str, guild_id: int | None = None) -> dict[str, Any]:
         restored_guilds = 0
         details: list[dict[str, Any]] = []
 
         async with aiosqlite.connect(db_path) as b_conn:
-            cursor = await b_conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='guild_settings';"
-            )
-            if not await cursor.fetchone():
+            cursor = await b_conn.execute("PRAGMA table_info(guild_settings);")
+            present = {row[1] for row in await cursor.fetchall()}
+            if "guild_id" not in present:
                 return {"restored_guilds": 0, "details": [], "message": "No guild_settings table found in backup."}
 
-            query = (
-                "SELECT guild_id, welcome_channel_id, help_channel_id, guest_role_name, review_channel_id, admin_role_name, updated_at "
-                "FROM guild_settings"
-            )
+            # Names come from the fixed whitelist above, never from the backup file.
+            cols = [c for c in self._GUILD_SETTINGS_RESTORE_COLUMNS if c in present]
+            query = f"SELECT {', '.join(cols)} FROM guild_settings"
             params: tuple = ()
             if guild_id is not None:
                 query += " WHERE guild_id = ?"
@@ -967,35 +1014,21 @@ class Database(
             cursor = await b_conn.execute(query, params)
             rows = await cursor.fetchall()
 
-            async with self.transaction() as conn:
-                for row in rows:
-                    g_id, w_id, h_id, g_role, r_id, adm_role, u_at = row
-                    await conn.execute(
-                        """
-                        INSERT INTO guild_settings (guild_id, welcome_channel_id, help_channel_id, guest_role_name, review_channel_id, admin_role_name, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(guild_id) DO UPDATE SET
-                            welcome_channel_id = excluded.welcome_channel_id,
-                            help_channel_id = excluded.help_channel_id,
-                            guest_role_name = excluded.guest_role_name,
-                            review_channel_id = excluded.review_channel_id,
-                            admin_role_name = excluded.admin_role_name,
-                            updated_at = excluded.updated_at;
-                        """,
-                        (g_id, w_id, h_id, g_role, r_id, adm_role, u_at or now_formatted()),
-                    )
-                    restored_guilds += 1
-                    details.append(
-                        {
-                            "guild_id": g_id,
-                            "welcome_channel_id": w_id,
-                            "help_channel_id": h_id,
-                            "guest_role_name": g_role,
-                            "review_channel_id": r_id,
-                            "admin_role_name": adm_role,
-                        }
-                    )
+        async with self.transaction() as conn:
+            for row in rows:
+                data = dict(zip(cols, row, strict=True))
+                data["updated_at"] = data.get("updated_at") or now_formatted()
+                names = list(data)
+                updates = ", ".join(f"{c} = excluded.{c}" for c in names if c != "guild_id")
+                await conn.execute(
+                    f"INSERT INTO guild_settings ({', '.join(names)}) VALUES ({', '.join('?' for _ in names)}) "
+                    f"ON CONFLICT(guild_id) DO UPDATE SET {updates};",
+                    tuple(data.values()),
+                )
+                restored_guilds += 1
+                details.append({k: v for k, v in data.items() if k != "updated_at"})
 
+        await self.load_admin_role_ids()
         return {"restored_guilds": restored_guilds, "details": details}
 
     async def restore_latest_guild_settings(
@@ -1013,27 +1046,39 @@ class Database(
 
     async def restore_full_database(self, backup_path: str) -> None:
         """
-        Restores the entire active database from a backup snapshot.
-        Safely closes active connection, replaces file, and reconnects.
+        Restores the entire active database from a backup snapshot (.db or .db.gz).
+        The backup is staged and checked as a valid SQLite file before the live DB is touched;
+        then the connection is closed, the file is swapped in atomically, and the DB reconnects.
         """
-        import shutil
+        import tempfile
 
         if not os.path.isfile(backup_path):
             raise FileNotFoundError(f"Backup file not found at '{backup_path}'.")
 
-        await self.close()
-        shutil.copy2(backup_path, self.path)
+        # Stage next to the live DB so the final os.replace is atomic (same filesystem).
+        fd, staged = tempfile.mkstemp(suffix=".db", dir=os.path.dirname(os.path.abspath(self.path)))
+        os.close(fd)
+        try:
+            opener = gzip.open if backup_path.endswith(".gz") else open
+            with opener(backup_path, "rb") as f_in, open(staged, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out)
+            _verify_sqlite_file(staged)
 
-        wal_file = f"{self.path}-wal"
-        shm_file = f"{self.path}-shm"
-        for f in (wal_file, shm_file):
-            if os.path.exists(f):
+            await self.close()
+            os.replace(staged, self.path)
+            for f in (f"{self.path}-wal", f"{self.path}-shm"):
+                if os.path.exists(f):
+                    try:
+                        os.remove(f)
+                    except OSError as exc:
+                        logger.debug("Could not remove old wal/shm file %s during restore: %s", f, exc)
+            await self.connect()
+        finally:
+            if os.path.exists(staged):
                 try:
-                    os.remove(f)
+                    os.remove(staged)
                 except OSError as exc:
-                    logger.debug("Could not remove old wal/shm file %s during restore: %s", f, exc)
-
-        await self.connect()
+                    logger.debug("Could not remove staged restore file %s: %s", staged, exc)
 
     async def record_bot_created_role(self, guild_id: int, role_id: int, role_name: str) -> None:
         """Records a role created by the bot so it can be distinguished from admin-created roles."""
