@@ -442,6 +442,9 @@ class VerificationService(
                         info=info,
                         new_id_hash=id_hash,
                         raw_expiry_date=raw_expiry_date,
+                        email_encrypted=email_encrypted,
+                        attested_email_hash=email_hash,
+                        email_hash=email_hash,
                     )
 
                 existing_details = await self.db.get_verification_details(user.id)

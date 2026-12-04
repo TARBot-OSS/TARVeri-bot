@@ -69,7 +69,7 @@ async def test_storage_usage_critical_triggers_sentry_and_self_healing(mock_sett
         assert usage.is_warning is True
 
         with patch("sentry_sdk.capture_exception") as mock_sentry:
-            with patch("sentry_sdk.push_scope") as mock_scope:
+            with patch("sentry_sdk.new_scope") as mock_scope:
                 mock_scope.return_value.__enter__.return_value = MagicMock()
                 # Mock is_initialized to return True
                 with patch("sentry_sdk.is_initialized", return_value=True):

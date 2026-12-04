@@ -27,6 +27,19 @@ class MassRevocationApprovalView(discord.ui.View):
         super().__init__(timeout=None)
         self.service = service
 
+    async def _resolve_action(self, interaction: discord.Interaction) -> dict | None:
+        """Finds the action this message was staged for, falling back to the guild's latest pending one."""
+        if not self.service or not interaction.guild:
+            return None
+        embeds = getattr(interaction.message, "embeds", None)
+        for embed in embeds if isinstance(embeds, list) else []:
+            for field in getattr(embed, "fields", []):
+                if field.name == "📋 Action ID":
+                    action = await self.service.db.get_pending_mass_action(str(field.value).strip("` "))
+                    if action:
+                        return action
+        return await self.service.db.get_active_pending_mass_action_for_guild(interaction.guild.id, action_type=None)
+
     @discord.ui.button(
         label="Approve & Execute Revocation",
         style=discord.ButtonStyle.danger,
@@ -57,7 +70,7 @@ class MassRevocationApprovalView(discord.ui.View):
 
         await interaction.response.defer()
 
-        active = await self.service.db.get_active_pending_mass_action_for_guild(interaction.guild.id)
+        active = await self._resolve_action(interaction)
         if not active:
             await interaction.followup.send(
                 "⚠️ No active pending mass revocation found for this server.",
@@ -69,6 +82,9 @@ class MassRevocationApprovalView(discord.ui.View):
         success, msg = await self.service.execute_approved_mass_revocation(
             interaction.guild, action_id, admin=interaction.user
         )
+        if not success:
+            await interaction.followup.send(msg, ephemeral=True)
+            return
 
         embed = discord.Embed(
             title="✅ [Authorized] Mass Role Revocation Executed",
@@ -81,13 +97,9 @@ class MassRevocationApprovalView(discord.ui.View):
         embed.add_field(name="📝 Status", value="`EXECUTED`", inline=True)
         embed.set_footer(text="TARVeri Security Guard • Mass Action Authorization")
 
-        for child in self.children:
-            if isinstance(child, discord.ui.Button):
-                child.disabled = True
-
         try:
             if interaction.message:
-                await interaction.message.edit(embed=embed, view=self)
+                await interaction.message.edit(embed=embed, view=None)
         except Exception as exc:
             logger.debug(f"Could not edit mass revocation interaction message: {exc}")
 
@@ -123,7 +135,7 @@ class MassRevocationApprovalView(discord.ui.View):
 
         await interaction.response.defer()
 
-        active = await self.service.db.get_active_pending_mass_action_for_guild(interaction.guild.id)
+        active = await self._resolve_action(interaction)
         if not active:
             await interaction.followup.send(
                 "⚠️ No active pending mass revocation found for this server.",
@@ -133,6 +145,9 @@ class MassRevocationApprovalView(discord.ui.View):
 
         action_id = active["action_id"]
         success, msg = await self.service.reject_mass_revocation(interaction.guild, action_id, admin=interaction.user)
+        if not success:
+            await interaction.followup.send(msg, ephemeral=True)
+            return
 
         embed = discord.Embed(
             title="❌ [Cancelled] Mass Role Revocation Rejected",
@@ -145,13 +160,9 @@ class MassRevocationApprovalView(discord.ui.View):
         embed.add_field(name="📝 Status", value="`REJECTED`", inline=True)
         embed.set_footer(text="TARVeri Security Guard • Mass Action Authorization")
 
-        for child in self.children:
-            if isinstance(child, discord.ui.Button):
-                child.disabled = True
-
         try:
             if interaction.message:
-                await interaction.message.edit(embed=embed, view=self)
+                await interaction.message.edit(embed=embed, view=None)
         except Exception as exc:
             logger.debug(f"Could not edit mass revocation interaction message: {exc}")
 

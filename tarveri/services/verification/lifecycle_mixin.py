@@ -5,6 +5,7 @@ Academic Progression, Further Study, and Dropout Lifecycle mixin for Verificatio
 from __future__ import annotations
 
 import logging
+import sqlite3
 from typing import Any
 
 import discord
@@ -66,6 +67,9 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
         info: StudentIdInfo,
         new_id_hash: str,
         raw_expiry_date: str | None = None,
+        email_encrypted: str | None = None,
+        attested_email_hash: str | None = None,
+        email_hash: str | None = None,
     ) -> str:
         """
         Executes an academic level progression for an already-verified student
@@ -104,30 +108,44 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
         from_level_name = STUDY_LEVEL_ROLES.get(from_level, from_level)
         CAMPUS_ROLES.get(from_campus, from_campus)
 
-        # 1. Archive transition in verification_transitions
-        await self.db.record_academic_transition(
-            discord_user_id=user.id,
-            from_id_hash=from_hash,
-            from_faculty_code=from_faculty,
-            from_campus_code=from_campus,
-            from_level_code=from_level,
-            to_id_hash=new_id_hash,
-            to_faculty_code=to_faculty,
-            to_campus_code=to_campus,
-            to_level_code=to_level,
-            notes=f"Academic level progression: {from_level_name} ({from_faculty_name}) -> {to_level_role} ({to_faculty_role})",
-        )
+        # Keep a previously attested email unless a newly OTP-attested one replaces it.
+        stored_email_hash = current_details.get("student_email_hash")
+        effective_attested_email_hash = attested_email_hash or stored_email_hash
+        effective_email_hash = email_hash or stored_email_hash
+        new_email_encrypted = email_encrypted if attested_email_hash else None
 
-        # 2. Update primary verification profile
-        await self.db.update_verification_profile(
-            discord_user_id=user.id,
-            student_id_hash=new_id_hash,
-            faculty_code=to_faculty,
-            campus_code=to_campus,
-            level_code=to_level,
-            card_expiry_date=to_expiry_date,
-            programme_code=info.programme_code,
-        )
+        # 1+2. Archive the transition and update the primary profile atomically
+        try:
+            async with self.db.transaction():
+                await self.db.record_academic_transition(
+                    discord_user_id=user.id,
+                    from_id_hash=from_hash,
+                    from_faculty_code=from_faculty,
+                    from_campus_code=from_campus,
+                    from_level_code=from_level,
+                    to_id_hash=new_id_hash,
+                    to_faculty_code=to_faculty,
+                    to_campus_code=to_campus,
+                    to_level_code=to_level,
+                    notes=f"Academic level progression: {from_level_name} ({from_faculty_name}) -> {to_level_role} ({to_faculty_role})",
+                )
+                await self.db.update_verification_profile(
+                    discord_user_id=user.id,
+                    student_id_hash=new_id_hash,
+                    faculty_code=to_faculty,
+                    campus_code=to_campus,
+                    level_code=to_level,
+                    card_expiry_date=to_expiry_date,
+                    programme_code=info.programme_code,
+                    student_email_encrypted=new_email_encrypted,
+                    student_email_hash=attested_email_hash,
+                )
+        except sqlite3.IntegrityError as exc:
+            logger.warning("Academic transition collision for user %s: %s", user.id, exc)
+            return (
+                "❌ This student ID or email is already bound to a different Discord account. "
+                "If that wasn't you, contact an admin immediately."
+            )
 
         # 3. Strip old alumni role if member held it
         mutual_guilds = await self.get_mutual_guilds_for_user(user.id)
@@ -148,6 +166,9 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
             mutual_guilds,
             campus_role_name=to_campus_role,
             level_role_name=to_level_role,
+            is_email_verified=bool(effective_attested_email_hash),
+            student_id_hash=new_id_hash,
+            email_hash=effective_email_hash,
         )
 
         await self.db.log(
@@ -166,6 +187,15 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
             lines.append(
                 f"🏷️ Updated roles in: {', '.join([f'**{e[1] if len(e) == 3 else e[0]}**' for e in sync_result.verified_in])}"
             )
+        notices = self.format_role_summary(
+            RoleSyncResult(
+                requires_email_in=sync_result.requires_email_in,
+                missing_role_in=sync_result.missing_role_in,
+                failed_in=sync_result.failed_in,
+            )
+        )
+        if notices:
+            lines.append(notices)
         lines.append("🪪 Your Digital Campus Card (`/card`) has been updated to reflect your new study level.")
         return "\n".join(lines)
 
@@ -189,7 +219,9 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
             }
 
         details = await self.db.get_verification_details(user_id)
-        details.get("student_id_hash") if details else verif[0]
+        # Capture identity hashes before the record is deleted so blacklist checks still apply.
+        stored_id_hash = details.get("student_id_hash") if details else verif[0]
+        stored_email_hash = details.get("student_email_hash") if details else None
         stored_faculty = details.get("faculty_code") if details else verif[1]
         stored_campus = (details.get("campus_code") if details else None) or "W"
         stored_level = (details.get("level_code") if details else None) or "R"
@@ -248,6 +280,8 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
                         logger.warning(f"Could not remove role {role.name} from {member} in {guild.name}: {e}")
 
             # Assign Guest(Approved) role so they maintain guest permissions & channel access
+            if await self._is_blacklisted_in_guild(guild, user_id, stored_id_hash, stored_email_hash):
+                continue
             guest_role = await self.get_or_create_guest_role(guild)
             if guest_role and guest_role not in getattr(member, "roles", []):
                 role_pos = getattr(guest_role, "position", 0)

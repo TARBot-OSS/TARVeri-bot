@@ -22,6 +22,7 @@ from tarveri.config import (
     now_formatted,
 )
 from tarveri.database import Database
+from tarveri.db.guest_repo import normalize_referral_code
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.role_manager import RoleManager
 from tarveri.utils import format_ticket_seq, parse_db_timestamp
@@ -112,9 +113,7 @@ class GuestService:
         generic_error = (
             "❌ Invalid, expired, or already used referral code. Please check with your friend and try again."
         )
-        normalized = code.strip().upper().replace(" ", "")
-        if not normalized.startswith("TAR-") and len(normalized) == 6:
-            normalized = f"TAR-{normalized}"
+        normalized = normalize_referral_code(code)
 
         record = await self.db.get_referral_code(normalized, guild_id)
         if not record:
@@ -725,6 +724,8 @@ class GuestService:
                 is_valid, err_msg, record = await self.validate_referral_code(guild.id, referral_code)
                 if not is_valid or not record:
                     return False, err_msg, None
+                # Canonical form so every status update hits the stored row (`abc123` != `TAR-ABC123`)
+                referral_code = record["code"]
 
                 # Edge case: self-referral prevention
                 if record["referrer_discord_id"] == applicant.id:

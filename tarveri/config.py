@@ -955,7 +955,12 @@ def is_valid_student_email(
         return False
     local_part, domain_part = parts
     # Check basic local part regex (alphanumeric, dot, underscore, dash, plus)
-    if not re.match(r"^[a-zA-Z0-9._%+-]+$", local_part):
+    if not re.fullmatch(r"[a-zA-Z0-9._%+-]+", local_part):
+        return False
+    # Strict DNS labels: rejects whitespace, CR/LF, control chars, empty labels and stray dots
+    if not re.fullmatch(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", domain_part
+    ):
         return False
     return any(domain_part == d.lower() or domain_part.endswith(f".{d.lower()}") for d in allowed_domains)
 

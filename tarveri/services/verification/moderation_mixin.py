@@ -23,6 +23,7 @@ from tarveri.config import (
     hash_student_id,
     mask_email,
     mask_student_id,
+    parse_student_id,
 )
 from tarveri.services.verification.base import BaseVerificationMixin
 
@@ -314,7 +315,8 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             target_member = await self.get_or_fetch_member(guild, user_id)
 
         elif clean_type == "STUDENT_ID":
-            clean_id = raw_value.strip().upper()
+            # Same NFKC/zero-width normalization as verification, so hashes match.
+            clean_id = parse_student_id(raw_value).student_id
             if not clean_id:
                 return False, "❌ Invalid student ID provided."
             id_hash = hash_student_id(clean_id, self.secret)
@@ -393,7 +395,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
                 return False, "❌ Invalid Discord User ID provided."
             target_value = digits_only
         elif clean_type == "STUDENT_ID":
-            clean_id = raw_value.strip().upper()
+            clean_id = parse_student_id(raw_value).student_id
             target_value = hash_student_id(clean_id, self.secret)
         elif clean_type == "EMAIL":
             clean_email = raw_value.strip().lower()
@@ -630,11 +632,30 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
         admin_id = getattr(admin, "id", 0) if admin else 0
         admin_label = f"Admin {admin}" if admin else "Admin"
 
-        removed_count = 0
         me = getattr(guild, "me", None)
+        if not getattr(getattr(me, "guild_permissions", None), "manage_roles", False):
+            return False, "❌ I need the **Manage Roles** permission to execute this mass revocation."
+
+        # Claim the action before any Discord I/O so concurrent approvals cannot double-execute.
+        if not await self.db.update_pending_mass_action_status(action_id, status="APPROVED", decided_by_id=admin_id):
+            return False, f"⚠️ Mass action `{action_id}` has already been decided."
+
+        removed_count = 0
+        skipped_count = 0
+        action_type = action.get("action_type")
         bot_pos = getattr(getattr(me, "top_role", None), "position", 0) if me else 0
 
         for uid in user_ids:
+            # Re-check each member: they may have resolved the issue since the action was staged.
+            if action_type == "EMAIL_POLICY_REVOCATION":
+                details = await self.db.get_verification_details(uid)
+                if details and details.get("student_email_hash"):
+                    skipped_count += 1
+                    continue
+            elif action_type == "STRAY_UNVERIFIED_CLEANUP" and await self.db.get_verification_by_user(uid):
+                skipped_count += 1
+                continue
+
             member = await self.get_or_fetch_member(guild, uid)
             if not member:
                 continue
@@ -666,18 +687,19 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
                 except discord.HTTPException as exc:
                     logger.warning(f"Could not strip roles from {member} during mass revocation: {exc}")
 
-        await self.db.update_pending_mass_action_status(action_id, status="APPROVED", decided_by_id=admin_id)
         await self.db.log(
             "INFO",
             "MASS_REVOCATION_APPROVED",
-            f"{admin_label} (ID: {admin_id}) approved mass revocation {action_id} in '{guild.name}'. Removed {removed_count} role(s) from {len(user_ids)} member(s).",
+            f"{admin_label} (ID: {admin_id}) approved mass revocation {action_id} in '{guild.name}'. Removed {removed_count} role(s) from {len(user_ids)} member(s); skipped {skipped_count} now-compliant member(s).",
             guild=guild,
             user_id=admin_id,
         )
 
         return (
             True,
-            f"✅ Successfully executed mass revocation `{action_id}` ({removed_count} roles stripped from {len(user_ids)} members).",
+            f"✅ Successfully executed mass revocation `{action_id}` ({removed_count} roles stripped from {len(user_ids)} members"
+            + (f"; {skipped_count} now-compliant member(s) skipped" if skipped_count else "")
+            + ").",
         )
 
     async def reject_mass_revocation(
@@ -696,10 +718,14 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
         if action["status"] != "PENDING":
             return False, f"⚠️ Mass action `{action_id}` has already been decided (`{action['status']}`)."
 
+        if action["guild_id"] != guild.id:
+            return False, "❌ Guild mismatch for this mass action."
+
         admin_id = getattr(admin, "id", 0) if admin else 0
         admin_label = f"Admin {admin}" if admin else "Admin"
 
-        await self.db.update_pending_mass_action_status(action_id, status="REJECTED", decided_by_id=admin_id)
+        if not await self.db.update_pending_mass_action_status(action_id, status="REJECTED", decided_by_id=admin_id):
+            return False, f"⚠️ Mass action `{action_id}` has already been decided."
         await self.db.log(
             "INFO",
             "MASS_REVOCATION_REJECTED",

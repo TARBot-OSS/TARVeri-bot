@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
-from tarveri.config import hash_student_id
+from tarveri.config import hash_student_id, parse_student_id
 from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.verification_service import RoleSyncResult, VerificationService
@@ -1898,3 +1898,181 @@ async def test_member_lookup_skips_rest_call_for_chunked_guilds():
     bot.guilds = [chunked, unchunked]
     assert await service.get_mutual_guilds_for_user(42) == [unchunked]
     chunked.fetch_member.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_transition_preserves_email_attestation_and_reports_sync_notices(tmp_path):
+    bot = MagicMock()
+    db = Database(str(tmp_path / "transition_email.db"))
+    await db.connect()
+    try:
+        secret = "secret_123"
+        service = VerificationService(bot, db, secret, RateLimiter())
+        user_id = 66667
+        old_hash = hash_student_id("23WMD09868", secret)
+        await db.record_verification(
+            user_id, old_hash, "M", level_code="D", student_email_encrypted="enc", student_email_hash="mail_hash"
+        )
+        user = MagicMock()
+        user.id = user_id
+        user.__str__.return_value = "User#6667"
+
+        sync = RoleSyncResult(requires_email_in=["Strict Server"], failed_in=["Low Role Server"])
+        with patch.object(service, "assign_role_across_guilds", AsyncMock(return_value=sync)) as assign:
+            response = await service.perform_verification(user, "23WMR11112", raw_expiry_date="10/26")
+
+        assert "Academic Level Progression Successful" in response
+        assert "Strict Server" in response and "Low Role Server" in response
+        kwargs = assign.call_args.kwargs
+        assert kwargs["is_email_verified"] is True
+        assert kwargs["email_hash"] == "mail_hash"
+        assert kwargs["student_id_hash"] == hash_student_id("23WMR11112", secret)
+
+        details = await db.get_verification_details(user_id)
+        assert details["student_email_hash"] == "mail_hash"
+        assert details["student_email_encrypted"] == "enc"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_transition_persists_newly_attested_email(tmp_path):
+    db = Database(str(tmp_path / "transition_new_email.db"))
+    await db.connect()
+    try:
+        service = VerificationService(MagicMock(), db, "secret_123", RateLimiter())
+        user_id = 66668
+        await db.record_verification(user_id, "old_hash_x", "M", level_code="D")
+        user = MagicMock()
+        user.id = user_id
+        info = parse_student_id("23WMR11113")
+        with patch.object(service, "assign_role_across_guilds", AsyncMock(return_value=RoleSyncResult())) as assign:
+            await service.transition_student_level(
+                user, info, "new_hash_x", email_encrypted="enc2", attested_email_hash="h2", email_hash="h2"
+            )
+        assert assign.call_args.kwargs["is_email_verified"] is True
+        details = await db.get_verification_details(user_id)
+        assert details["student_email_hash"] == "h2"
+        assert details["student_email_encrypted"] == "enc2"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_transition_collision_rolls_back_transition_row(tmp_path):
+    db = Database(str(tmp_path / "transition_collision.db"))
+    await db.connect()
+    try:
+        service = VerificationService(MagicMock(), db, "secret_123", RateLimiter())
+        await db.record_verification(1, "old_hash_a", "M", level_code="D")
+        await db.record_verification(2, "taken_hash", "M", level_code="R")
+        user = MagicMock()
+        user.id = 1
+        with patch.object(service, "assign_role_across_guilds", AsyncMock(return_value=RoleSyncResult())) as assign:
+            response = await service.transition_student_level(user, parse_student_id("23WMR11114"), "taken_hash")
+
+        assert "already bound to a different Discord account" in response
+        assign.assert_not_called()
+        assert await db.get_academic_transitions_for_user(1) == []
+        assert (await db.get_verification_details(1))["student_id_hash"] == "old_hash_a"
+    finally:
+        await db.close()
+
+
+def _mass_guild(guild_id: int, member_ids: list[int], manage_roles: bool = True):
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = guild_id
+    guild.name = "Mass Guild"
+    focs_role = MagicMock(spec=discord.Role)
+    focs_role.name = "FOCS"
+    focs_role.id = 303
+    focs_role.position = 1
+    guild.roles = [focs_role]
+    guild.me = MagicMock()
+    guild.me.guild_permissions.manage_roles = manage_roles
+    guild.me.top_role.position = 10
+    members = []
+    for uid in member_ids:
+        m = MagicMock(spec=discord.Member)
+        m.id = uid
+        m.bot = False
+        m.roles = [focs_role]
+        m.remove_roles = AsyncMock()
+        members.append(m)
+    guild.members = members
+    guild.get_member.side_effect = lambda uid: next((m for m in members if m.id == uid), None)
+    return guild, members
+
+
+@pytest.mark.asyncio
+async def test_mass_revocation_state_machine_guards(tmp_path):
+    import asyncio
+
+    db = Database(str(tmp_path / "mass_guards.db"))
+    await db.connect()
+    try:
+        service = VerificationService(MagicMock(), db, "secret", RateLimiter())
+        ids = [40001, 40002, 40003, 40004, 40005]
+        guild, members = _mass_guild(88888, ids)
+        await db.create_pending_mass_action("MREV-G1", guild.id, "EMAIL_POLICY_REVOCATION", ids, "t")
+
+        # Rejecting from another guild is refused and leaves the action pending.
+        other, _ = _mass_guild(99999, [])
+        ok, msg = await service.reject_mass_revocation(other, "MREV-G1")
+        assert ok is False and "Guild mismatch" in msg
+        assert (await db.get_pending_mass_action("MREV-G1"))["status"] == "PENDING"
+
+        # Missing Manage Roles: refused before claiming the action.
+        no_perm, _ = _mass_guild(guild.id, ids, manage_roles=False)
+        ok, msg = await service.execute_approved_mass_revocation(no_perm, "MREV-G1")
+        assert ok is False and "Manage Roles" in msg
+        assert (await db.get_pending_mass_action("MREV-G1"))["status"] == "PENDING"
+
+        # Two concurrent approvals execute exactly once.
+        results = await asyncio.gather(
+            service.execute_approved_mass_revocation(guild, "MREV-G1"),
+            service.execute_approved_mass_revocation(guild, "MREV-G1"),
+        )
+        assert sorted(r[0] for r in results) == [False, True]
+        for m in members:
+            m.remove_roles.assert_called_once()
+
+        # Already decided: status update is atomic and rejection fails.
+        assert await db.update_pending_mass_action_status("MREV-G1", "REJECTED") is False
+        ok, _ = await service.reject_mass_revocation(guild, "MREV-G1")
+        assert ok is False
+        assert (await db.get_pending_mass_action("MREV-G1"))["status"] == "APPROVED"
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_mass_revocation_rechecks_members_before_stripping(tmp_path):
+    db = Database(str(tmp_path / "mass_recheck.db"))
+    await db.connect()
+    try:
+        service = VerificationService(MagicMock(), db, "secret", RateLimiter())
+        ids = [50001, 50002, 50003, 50004, 50005]
+        guild, members = _mass_guild(77778, ids)
+        for uid in ids:
+            await db.record_verification(uid, f"h_{uid}", "M")
+        # Member 50001 attested an email after staging; must keep roles.
+        await db.update_verification_profile(50001, student_email_hash="mail_50001")
+        await db.create_pending_mass_action("MREV-E1", guild.id, "EMAIL_POLICY_REVOCATION", ids, "t")
+
+        ok, msg = await service.execute_approved_mass_revocation(guild, "MREV-E1")
+        assert ok is True and "1 now-compliant" in msg
+        members[0].remove_roles.assert_not_called()
+        for m in members[1:]:
+            m.remove_roles.assert_called_once()
+
+        # Stray cleanup: every staged member has since verified, so nobody is stripped.
+        for m in members:
+            m.remove_roles.reset_mock()
+        await db.create_pending_mass_action("MREV-S1", guild.id, "STRAY_UNVERIFIED_CLEANUP", ids, "t")
+        ok, _ = await service.execute_approved_mass_revocation(guild, "MREV-S1")
+        assert ok is True
+        for m in members:
+            m.remove_roles.assert_not_called()
+    finally:
+        await db.close()

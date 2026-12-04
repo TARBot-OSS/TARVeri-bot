@@ -46,6 +46,7 @@ class RandomTagService:
         self.db = db
         self._guild_tasks: dict[int, asyncio.Task[None]] = {}
         self._is_running = False
+        self._error_backoff_seconds = 60.0
 
     async def start(self) -> None:
         """Initializes database schema and starts workers for enabled guilds."""
@@ -84,9 +85,8 @@ class RandomTagService:
             last_triggered_at TEXT
         );
         """
-        async with self.db._conn.cursor() as cursor:
-            await cursor.execute(schema_sql)
-        await self.db._conn.commit()
+        async with self.db.transaction() as conn:
+            await conn.execute(schema_sql)
 
     async def get_config(self, guild_id: int) -> dict[str, Any]:
         """Retrieves random tag configuration for a specific guild."""
@@ -141,15 +141,18 @@ class RandomTagService:
             "last_triggered_at": row[12],
         }
 
-    async def update_config(self, guild_id: int, **kwargs: Any) -> None:
-        """Updates guild config and restarts its worker if needed."""
+    async def update_config(self, guild_id: int, *, restart: bool = True, **kwargs: Any) -> None:
+        """Updates guild config and restarts its worker if needed.
+
+        Pass `restart=False` for state updates made by the worker itself (counters, rotation index).
+        """
         current = await self.get_config(guild_id)
         current.update(kwargs)
 
         words_json = json.dumps(current["words_list"])
 
-        async with self.db._conn.cursor() as cursor:
-            await cursor.execute(
+        async with self.db.transaction() as conn:
+            await conn.execute(
                 """
                 INSERT INTO random_tag_config (
                     guild_id, is_enabled, target_channel_id, max_daily_runs, current_daily_runs,
@@ -186,8 +189,8 @@ class RandomTagService:
                     current["last_triggered_at"],
                 ),
             )
-        await self.db._conn.commit()
-        await self.restart_worker(guild_id)
+        if restart:
+            await self.restart_worker(guild_id)
 
     async def refresh_all_workers(self) -> None:
         """Starts workers for all enabled guilds."""
@@ -198,6 +201,9 @@ class RandomTagService:
 
     async def restart_worker(self, guild_id: int) -> None:
         """Restarts the background loop for a specific guild."""
+        if self._guild_tasks.get(guild_id) is asyncio.current_task():
+            # Never cancel ourselves mid-flight; the running loop re-reads config every iteration
+            return
         if guild_id in self._guild_tasks:
             task = self._guild_tasks.pop(guild_id)
             if not task.done():
@@ -233,22 +239,27 @@ class RandomTagService:
         """Highly randomized scheduling loop for a single guild."""
         try:
             while self._is_running:
-                config = await self.get_config(guild_id)
-                if not config["is_enabled"]:
-                    break
+                try:
+                    config = await self.get_config(guild_id)
+                    if not config["is_enabled"]:
+                        break
 
-                # Calculate highly random delay with sub-minute jitter
-                delay_sec = calculate_next_random_delay(config["min_interval_minutes"], config["max_interval_minutes"])
-                logger.debug(f"[RandomTag Guild {guild_id}] Next random tick in {delay_sec / 60:.2f} minutes.")
+                    # Calculate highly random delay with sub-minute jitter
+                    delay_sec = calculate_next_random_delay(
+                        config["min_interval_minutes"], config["max_interval_minutes"]
+                    )
+                    logger.debug(f"[RandomTag Guild {guild_id}] Next random tick in {delay_sec / 60:.2f} minutes.")
 
-                await asyncio.sleep(delay_sec)
+                    await asyncio.sleep(delay_sec)
 
-                # Process tick
-                await self._process_tick(guild_id)
+                    # Process tick
+                    await self._process_tick(guild_id)
+                except Exception as e:
+                    # A transient error (DB lock, Discord hiccup) must not kill the worker for good
+                    logger.error(f"[RandomTag Guild {guild_id}] Worker loop encountered error: {e}", exc_info=True)
+                    await asyncio.sleep(self._error_backoff_seconds)
         except asyncio.CancelledError:
             pass
-        except Exception as e:
-            logger.error(f"[RandomTag Guild {guild_id}] Worker loop encountered error: {e}", exc_info=True)
 
     async def _process_tick(self, guild_id: int) -> None:
         """Evaluates daily cap, roll probability, and triggers user mention."""
@@ -265,7 +276,7 @@ class RandomTagService:
 
         # 1. Reset daily count at midnight
         if config["last_reset_date"] != today_str:
-            await self.update_config(guild_id, current_daily_runs=0, last_reset_date=today_str)
+            await self.update_config(guild_id, restart=False, current_daily_runs=0, last_reset_date=today_str)
             config["current_daily_runs"] = 0
 
         # 2. Check Daily Quota
@@ -306,7 +317,7 @@ class RandomTagService:
         if rotation_mode == "round_robin":
             new_idx = (last_idx + 1) % len(words)
             selected_word = words[new_idx]
-            await self.update_config(guild_id, last_word_index=new_idx)
+            await self.update_config(guild_id, restart=False, last_word_index=new_idx)
         else:
             selected_word = random.choice(words)
 
@@ -325,6 +336,7 @@ class RandomTagService:
             # Update daily run count & timestamp
             await self.update_config(
                 guild_id,
+                restart=False,
                 current_daily_runs=config["current_daily_runs"] + 1,
                 last_triggered_at=now.isoformat(),
             )

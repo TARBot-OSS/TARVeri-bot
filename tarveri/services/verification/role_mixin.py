@@ -378,9 +378,19 @@ class RoleManagementMixin(BaseVerificationMixin):
     ) -> list[str]:
         """Ensures the alumni role is assigned to the user across the specified guilds."""
         assigned_guild_names: list[str] = []
+        try:
+            details = await self.db.get_verification_details(user_id)
+        except Exception:
+            details = None
+        if not isinstance(details, dict):
+            details = {}
         for guild in guilds:
             member = await self.get_or_fetch_member(guild, user_id)
             if not member:
+                continue
+            if await self._alumni_role_blocked(
+                guild, user_id, details.get("student_id_hash"), details.get("student_email_hash")
+            ):
                 continue
 
             alumni_role = await self.get_or_create_alumni_role(guild)

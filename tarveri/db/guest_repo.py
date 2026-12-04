@@ -13,6 +13,14 @@ from tarveri.db.base import BaseRepoMixin
 logger = logging.getLogger("tarveri")
 
 
+def normalize_referral_code(code: str) -> str:
+    """Canonical `TAR-XXXXXX` form: strips spaces, uppercases, adds the `TAR-` prefix to a bare 6-char code."""
+    normalized = code.strip().upper().replace(" ", "")
+    if not normalized.startswith("TAR-") and len(normalized) == 6:
+        normalized = f"TAR-{normalized}"
+    return normalized
+
+
 class GuestRepoMixin(BaseRepoMixin):
     async def create_referral_code(self, code: str, guild_id: int, referrer_discord_id: int, expires_at: str) -> None:
         """Saves a newly generated referral code."""
@@ -31,7 +39,7 @@ class GuestRepoMixin(BaseRepoMixin):
         cursor = await self._conn.execute(
             """SELECT code, guild_id, referrer_discord_id, created_at, expires_at, used_by_discord_id, used_at, status
                FROM referral_codes WHERE code = ? AND guild_id = ?""",
-            (code.strip().upper(), guild_id),
+            (normalize_referral_code(code), guild_id),
         )
         row = await cursor.fetchone()
         if not row:
@@ -109,14 +117,14 @@ class GuestRepoMixin(BaseRepoMixin):
                     """UPDATE referral_codes
                        SET status = ?, used_by_discord_id = ?, used_at = ?
                        WHERE code = ? AND guild_id = ?""",
-                    (status, used_by_discord_id, ts, code.strip().upper(), guild_id),
+                    (status, used_by_discord_id, ts, normalize_referral_code(code), guild_id),
                 )
             else:
                 cursor = await conn.execute(
                     """UPDATE referral_codes
                        SET status = ?
                        WHERE code = ? AND guild_id = ?""",
-                    (status, code.strip().upper(), guild_id),
+                    (status, normalize_referral_code(code), guild_id),
                 )
             return cursor.rowcount > 0
 

@@ -190,7 +190,7 @@ class StorageGuardService:
             if not getattr(sentry_sdk, "is_initialized", lambda: False)() and not self.settings.sentry_dsn:
                 return
 
-            with sentry_sdk.push_scope() as scope:
+            with sentry_sdk.new_scope() as scope:
                 scope.set_tag("component", "storage_guard")
                 scope.set_tag("storage_status", "CRITICAL" if is_critical else "WARNING")
                 scope.set_extra("total_mb", usage.total_mb)

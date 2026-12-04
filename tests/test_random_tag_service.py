@@ -108,3 +108,128 @@ async def test_random_tag_execution_strictly_general(tmp_path):
 
     service.stop()
     await db.close()
+
+
+def _guild_with_general(guild_id: int) -> tuple[MagicMock, MagicMock]:
+    guild = MagicMock()
+    guild.id = guild_id
+    guild.chunked = True
+    general = MagicMock()
+    general.name = "general"
+    general.send = AsyncMock()
+    guild.text_channels = [general]
+    guild.get_channel = MagicMock(return_value=None)
+    human = MagicMock()
+    human.bot = False
+    human.mention = "<@1>"
+    guild.members = [human]
+    return guild, general
+
+
+@pytest.mark.asyncio
+async def test_worker_survives_its_own_config_updates(tmp_path, monkeypatch):
+    """Regression: round_robin + midnight reset inside the worker used to cancel the worker itself."""
+    import asyncio
+
+    import tarveri.services.random_tag_service as mod
+    from tarveri.database import Database
+
+    monkeypatch.setattr(mod, "calculate_next_random_delay", lambda *_: 0.01)
+    db = Database(str(tmp_path / "rt_self.db"))
+    await db.connect()
+    guild, general = _guild_with_general(42)
+    bot = MagicMock()
+    bot.guilds = []
+    bot.get_guild = MagicMock(return_value=guild)
+    service = RandomTagService(bot, db)
+    await service.start()
+
+    await service.update_config(
+        42,
+        is_enabled=True,
+        max_daily_runs=2,
+        chance_denominator=1,
+        words_list=["A", "B"],
+        word_rotation_mode="round_robin",
+        last_reset_date="2000-01-01",  # forces the midnight reset path on first tick
+    )
+    worker = service._guild_tasks[42]
+    # Poll the persisted counter: it is written after send, so send count alone races it
+    for _ in range(500):
+        config = await service.get_config(42)
+        if config["current_daily_runs"] >= 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert general.send.await_count == 2
+    assert service._guild_tasks[42] is worker
+    assert not worker.done()
+    assert config["current_daily_runs"] == 2
+    assert config["last_word_index"] == 0  # 0 -> 1 -> 0
+
+    service.stop()
+    await asyncio.gather(worker, return_exceptions=True)
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_keeps_running_after_transient_error(tmp_path, monkeypatch):
+    import asyncio
+
+    import tarveri.services.random_tag_service as mod
+    from tarveri.database import Database
+
+    monkeypatch.setattr(mod, "calculate_next_random_delay", lambda *_: 0.01)
+    db = Database(str(tmp_path / "rt_err.db"))
+    await db.connect()
+    bot = MagicMock()
+    bot.guilds = []
+    service = RandomTagService(bot, db)
+    service._error_backoff_seconds = 0.0
+    calls = []
+
+    async def flaky_tick(guild_id):
+        calls.append(guild_id)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(service, "_process_tick", flaky_tick)
+    await service.start()
+    await service.update_config(7, is_enabled=True)
+    worker = service._guild_tasks[7]
+    for _ in range(200):
+        if len(calls) >= 2:
+            break
+        await asyncio.sleep(0.01)
+
+    assert len(calls) >= 2
+    assert not worker.done()
+    service.stop()
+    await asyncio.gather(worker, return_exceptions=True)
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_on_ready_starts_workers_for_enabled_guilds():
+    """setup_hook() runs with an empty guild cache; on_ready must start the workers."""
+    import asyncio
+
+    from tarveri.bot import TARVeriBot
+
+    bot = MagicMock()
+    bot._is_ready_logged = False
+    bot.outage_service = None
+    bot.console_service = None
+    bot.service = None
+    bot.guest_service = None
+    bot.guilds = []
+    bot.db = AsyncMock()
+    bot.db.total_verified = AsyncMock(return_value=0)
+    bot.capture_admin_roles = AsyncMock()
+    bot.random_tag_service = MagicMock()
+    bot.random_tag_service.refresh_all_workers = AsyncMock()
+
+    await TARVeriBot.on_ready(bot)
+    await asyncio.sleep(0)
+
+    bot.random_tag_service.refresh_all_workers.assert_awaited_once()
