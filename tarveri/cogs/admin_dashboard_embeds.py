@@ -540,7 +540,7 @@ class DashboardEmbedsMixin:
                 )
 
         # 5. Audit Log History (Recent events involving user)
-        user_audit_logs = await self.cog.db.get_user_audit_logs(user_id, limit=4)
+        user_audit_logs = await self.cog.db.get_user_audit_logs(user_id, limit=4, guild_id=guild.id if guild else None)
         if user_audit_logs:
             audit_lines = []
             for log_row in user_audit_logs:

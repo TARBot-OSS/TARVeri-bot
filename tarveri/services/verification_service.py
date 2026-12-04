@@ -15,9 +15,11 @@ import aiosqlite
 import discord
 
 from tarveri.config import (
+    EXTENSION_TOO_FAR_MSG,
     FACULTY_ROLES,
     encrypt_email,
     estimate_student_card_expiry,
+    extension_exceeds_cap,
     format_card_expiry_display,
     get_configured_tz,
     hash_email,
@@ -481,6 +483,16 @@ class VerificationService(
                     )
 
                 existing_details = await self.db.get_verification_details(user.id)
+                stored_expiry = (existing_details or {}).get("card_expiry_date") or ""
+                # Same-ID refresh with a new date is a self-service extension: same cap as ExtendExpiryModal,
+                # unless the date is no later than what is already stored (e.g. an admin extension).
+                if (
+                    raw_expiry_date
+                    and raw_expiry_date.strip()
+                    and iso_expiry_date > stored_expiry
+                    and extension_exceeds_cap(iso_expiry_date)
+                ):
+                    return EXTENSION_TOO_FAR_MSG
                 stored_email_hash = existing_details.get("student_email_hash") if existing_details else None
                 is_user_email_verified = bool(attested_email_hash or stored_email_hash)
                 final_email_hash = email_hash or stored_email_hash

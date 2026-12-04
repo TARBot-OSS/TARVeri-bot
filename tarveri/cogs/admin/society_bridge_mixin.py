@@ -38,7 +38,7 @@ class AdminSocietyBridgeCommands:
         society_guild_id: str,
         notes: str | None = None,
     ) -> None:
-        if not self._check_admin(interaction):
+        if not self._check_hoster(interaction):
             await interaction.response.send_message(
                 "❌ You do not have permission to use this command.", ephemeral=True
             )
@@ -96,7 +96,7 @@ class AdminSocietyBridgeCommands:
     )
     @app_commands.default_permissions(administrator=True)
     async def list_societies(self, interaction: discord.Interaction) -> None:
-        if not self._check_admin(interaction):
+        if not self._check_hoster(interaction):
             await interaction.response.send_message("❌ Unauthorized.", ephemeral=True)
             return
 
@@ -137,7 +137,7 @@ class AdminSocietyBridgeCommands:
         interaction: discord.Interaction,
         society_guild_id: str,
     ) -> None:
-        if not self._check_admin(interaction):
+        if not self._check_hoster(interaction):
             await interaction.response.send_message("❌ Unauthorized.", ephemeral=True)
             return
 

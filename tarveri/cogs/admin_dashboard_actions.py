@@ -16,6 +16,7 @@ from tarveri.cogs.admin_dashboard_components import (
     RoleSelectComponent,
 )
 from tarveri.cogs.admin_dashboard_modals import (
+    HOSTER_ONLY_MSG,
     AlumniRevokeModal,
     GuestRoleModal,
     RuntimeSettingsModal,
@@ -255,6 +256,9 @@ class DashboardActionsMixin:
         await interaction.response.send_modal(modal)
 
     async def _on_runtime_settings_clicked(self, interaction: discord.Interaction) -> None:
+        if not self.cog._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            return
         await interaction.response.send_modal(RuntimeSettingsModal(self.cog, self))
 
     async def _on_set_guest_role_clicked(self, interaction: discord.Interaction) -> None:
@@ -354,6 +358,9 @@ class DashboardActionsMixin:
         await self.refresh_view(interaction)
 
     async def _on_create_backup_clicked(self, interaction: discord.Interaction) -> None:
+        if not self.cog._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            return
         await interaction.response.defer()
         backup_path = await self.cog.db.create_backup()
         embed = await self.build_backup_embed(interaction.guild)
@@ -382,6 +389,9 @@ class DashboardActionsMixin:
         await self.update_message(interaction, embed=embed)
 
     async def _on_archive_logs_clicked(self, interaction: discord.Interaction) -> None:
+        if not self.cog._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            return
         await interaction.response.defer()
         logs_dir = getattr(self.cog.bot, "settings", None) and self.cog.bot.settings.logs_dir or "logs"
         tz_name = getattr(self.cog.bot, "settings", None) and self.cog.bot.settings.timezone_name or "Asia/Kuala_Lumpur"
@@ -397,6 +407,9 @@ class DashboardActionsMixin:
         await self.update_message(interaction, embed=embed)
 
     async def _on_tail_logs_clicked(self, interaction: discord.Interaction) -> None:
+        if not self.cog._check_hoster(interaction):
+            await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
+            return
         logs_dir = getattr(self.cog.bot, "settings", None) and self.cog.bot.settings.logs_dir or "logs"
         tz_name = getattr(self.cog.bot, "settings", None) and self.cog.bot.settings.timezone_name or "Asia/Kuala_Lumpur"
         daily_logs = list_daily_logs(logs_dir=logs_dir, tz_name=tz_name)

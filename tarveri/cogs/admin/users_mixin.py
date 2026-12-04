@@ -13,6 +13,7 @@ from discord import app_commands
 
 from tarveri.cogs.admin.groups import admin_group
 from tarveri.cogs.admin_dashboard import AdminDashboardView
+from tarveri.cogs.admin_dashboard_modals import NOT_IN_GUILD_MSG
 from tarveri.config import (
     CAMPUS_ROLE_NAMES,
     CAMPUS_ROLES,
@@ -84,6 +85,11 @@ class AdminUserCommands:
             return
 
         await interaction.response.defer(ephemeral=True)
+
+        if not await self._target_in_caller_guild(interaction, user.id):
+            await interaction.followup.send(NOT_IN_GUILD_MSG, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
 
         unverify_fn = getattr(self.service, "unverify_member", None)
         if callable(unverify_fn) and (
@@ -212,6 +218,11 @@ class AdminUserCommands:
 
         await interaction.response.defer(ephemeral=True)
 
+        if not await self._target_in_caller_guild(interaction, user.id):
+            await interaction.followup.send(NOT_IN_GUILD_MSG, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
+
         res = await self.service.revoke_alumni_status(
             target_user=user,
             admin=interaction.user,
@@ -271,6 +282,13 @@ class AdminUserCommands:
         if not self._check_admin(interaction):
             await interaction.response.send_message(
                 "❌ You do not have permission to use this command.", ephemeral=True
+            )
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
+        if not (not all_servers and interaction.guild) and not self._check_hoster(interaction):
+            await interaction.response.send_message(
+                "❌ Backfilling all servers is restricted to the bot hoster. Use `all_servers:False` for this server.",
+                ephemeral=True,
             )
             schedule_ttl_delete(interaction, delay=60.0)
             return
@@ -382,6 +400,8 @@ class AdminUserCommands:
                 campus_role_name=target_campus,
                 level_role_name=target_level,
                 is_email_verified=bool(details.get("student_email_hash")) if details else False,
+                student_id_hash=details.get("student_id_hash") if details else verif[0],
+                email_hash=details.get("student_email_hash") if details else None,
             )
 
             if is_alumni:

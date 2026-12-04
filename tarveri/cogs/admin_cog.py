@@ -77,6 +77,33 @@ class AdminCog(
     def _check_admin(self, interaction: discord.Interaction) -> bool:
         return is_admin_or_has_role(interaction, self.admin_role_name)
 
+    def _hoster_id(self) -> int | None:
+        hoster_id = getattr(getattr(self.bot, "settings", None), "hoster_discord_id", None)
+        return hoster_id if isinstance(hoster_id, int) and not isinstance(hoster_id, bool) and hoster_id else None
+
+    def _check_hoster(self, interaction: discord.Interaction) -> bool:
+        """Bot-wide operations: only the configured hoster; falls back to admin check when none is configured."""
+        hoster_id = self._hoster_id()
+        if hoster_id is None:
+            return self._check_admin(interaction)
+        return interaction.user.id == hoster_id
+
+    async def _target_in_caller_guild(self, interaction: discord.Interaction, user_id: int) -> bool:
+        """Multi-tenant guard: a non-hoster admin may only act on members of their own server."""
+        hoster_id = self._hoster_id()
+        if hoster_id is None or interaction.user.id == hoster_id:
+            return True
+        guild = interaction.guild
+        if guild is None:
+            return False
+        if guild.get_member(user_id) is not None:
+            return True
+        try:
+            await guild.fetch_member(user_id)
+            return True
+        except discord.HTTPException:
+            return False
+
 
 __all__ = ["AdminCog", "MassRevocationApprovalView", "is_admin_or_has_role"]
 

@@ -59,6 +59,23 @@ class GuestService:
     def _get_guild_role_lock(self, guild_id: int) -> asyncio.Lock:
         return self.role_manager.get_guild_role_lock(guild_id)
 
+    async def _is_blacklisted_identity(self, guild_id: int, user_id: int) -> tuple[bool, str | None]:
+        """Blacklist check that also matches the user's stored STUDENT_ID and EMAIL hashes."""
+        details: Any = None
+        if hasattr(self.db, "get_verification_details"):
+            try:
+                details = await self.db.get_verification_details(user_id)
+            except Exception as exc:
+                logger.debug("Failed loading verification details for %s: %s", user_id, exc)
+        if not isinstance(details, dict):
+            details = {}
+        return await self.db.is_blacklisted(
+            guild_id,
+            user_id=user_id,
+            student_id_hash=details.get("student_id_hash"),
+            email_hash=details.get("student_email_hash"),
+        )
+
     async def create_referral_code(
         self,
         guild_id: int,
@@ -71,7 +88,7 @@ class GuestService:
         Returns (success, code_or_error_message).
         """
         async with self._lock:
-            is_bl, bl_reason = await self.db.is_blacklisted(guild_id, user_id=referrer_user.id)
+            is_bl, bl_reason = await self._is_blacklisted_identity(guild_id, referrer_user.id)
             if is_bl:
                 return (
                     False,
@@ -675,7 +692,7 @@ class GuestService:
         """
         async with self._lock:
             # 0. Check blacklist for applicant
-            is_bl, bl_reason = await self.db.is_blacklisted(guild.id, user_id=applicant.id)
+            is_bl, bl_reason = await self._is_blacklisted_identity(guild.id, applicant.id)
             if is_bl:
                 await self.db.log(
                     "WARNING",
@@ -752,7 +769,7 @@ class GuestService:
 
                 referrer_id = record["referrer_discord_id"]
                 if referrer_id:
-                    is_ref_bl, _ = await self.db.is_blacklisted(guild.id, user_id=referrer_id)
+                    is_ref_bl, _ = await self._is_blacklisted_identity(guild.id, referrer_id)
                     if is_ref_bl:
                         return (
                             False,

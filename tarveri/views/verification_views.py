@@ -12,7 +12,9 @@ from typing import Any
 import discord
 
 from tarveri.config import (
+    EXTENSION_TOO_FAR_MSG,
     estimate_student_card_expiry,
+    extension_exceeds_cap,
     format_card_expiry_display,
     get_configured_tz,
     is_expiry_date_anomalous,
@@ -468,6 +470,10 @@ class ExtendExpiryAnomalyConfirmView(discord.ui.View):
     )
     async def on_confirm(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
+        if extension_exceeds_cap(self.parsed_iso_date):
+            await interaction.followup.send(EXTENSION_TOO_FAR_MSG, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
         await self.db.update_verification_profile(
             discord_user_id=interaction.user.id,
             card_expiry_date=self.parsed_iso_date,
@@ -603,6 +609,11 @@ class ExtendExpiryModal(discord.ui.Modal, title="Extend Student Card Validity"):
                 ephemeral=True,
             )
             schedule_ttl_delete(interaction, delay=30.0)
+            return
+
+        if extension_exceeds_cap(iso_date):
+            await interaction.followup.send(EXTENSION_TOO_FAR_MSG, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
             return
 
         is_anomalous, anomaly_reason = is_expiry_date_anomalous(iso_date)

@@ -624,6 +624,19 @@ class RoleManagementMixin(BaseVerificationMixin):
             reason="TARVeri: auto-created study level role for student verification",
         )
 
+    @classmethod
+    def _holds_student_role(cls, roles: Any) -> bool:
+        """True if any role is a faculty, campus, study level, or alumni role."""
+        if not isinstance(roles, (list, tuple)):
+            return False
+        return any(
+            any(cls._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
+            or any(cls._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
+            or any(cls._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
+            or cls._match_alumni_role_in_list([r]) is not None
+            for r in roles
+        )
+
     async def _assign_role_in_guild(
         self,
         guild: discord.Guild,
@@ -643,6 +656,16 @@ class RoleManagementMixin(BaseVerificationMixin):
 
         # Check if user, student_id_hash, or email_hash is blacklisted in this guild
         if self.db and hasattr(guild, "id"):
+            # Defense-in-depth: callers that omit identity hashes must not bypass STUDENT_ID/EMAIL blacklists.
+            if student_id_hash is None or email_hash is None:
+                try:
+                    details = await self.db.get_verification_details(user_id)
+                except Exception as exc:
+                    logger.debug("Failed loading verification details for %s: %s", user_id, exc)
+                    details = None
+                if isinstance(details, dict):
+                    student_id_hash = student_id_hash or details.get("student_id_hash")
+                    email_hash = email_hash or details.get("student_email_hash")
             try:
                 is_bl, _ = await self.db.is_blacklisted(
                     guild.id,
@@ -664,7 +687,11 @@ class RoleManagementMixin(BaseVerificationMixin):
                     is_guild_email_enforced = getattr(self.settings, "enable_email_role_enforcement", False)
 
                 if is_guild_email_required and not is_email_verified:
+                    # INC-2026-09A: past-verified members keep existing roles when enforcement is off,
+                    # but a member holding no student role here must not be granted fresh ones.
                     is_past_verified = bool(await self.db.get_verification_by_user(user_id))
+                    if is_past_verified and not is_guild_email_enforced:
+                        is_past_verified = self._holds_student_role(getattr(member, "roles", []))
                     if is_guild_email_enforced or not is_past_verified:
                         result.requires_email_in.append(guild.name)
                         return

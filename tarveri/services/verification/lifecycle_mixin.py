@@ -266,6 +266,7 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
             bot_pos = getattr(bot_top, "position", 0) if bot_top else 0
 
             # Remove student-specific roles
+            roles_removed_in_guild: list[Any] = []
             for role in roles_to_remove:
                 role_pos = getattr(role, "position", 0)
                 if can_manage and isinstance(bot_pos, int) and isinstance(role_pos, int) and role_pos < bot_pos:
@@ -274,12 +275,16 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
                             role,
                             reason=f"TARVeri: Student discontinuation/dropout ({reason})",
                         )
+                        roles_removed_in_guild.append(role)
                         if guild.name not in roles_removed_servers:
                             roles_removed_servers.append(guild.name)
                     except discord.HTTPException as e:
                         logger.warning(f"Could not remove role {role.name} from {member} in {guild.name}: {e}")
 
-            # Assign Guest(Approved) role so they maintain guest permissions & channel access
+            # Assign Guest(Approved) only where student roles were actually stripped, so a
+            # throwaway verification elsewhere cannot mint guest access in this guild.
+            if not roles_removed_in_guild:
+                continue
             if await self._is_blacklisted_in_guild(guild, user_id, stored_id_hash, stored_email_hash):
                 continue
             guest_role = await self.get_or_create_guest_role(guild)

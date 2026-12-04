@@ -1635,7 +1635,10 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     focs_role = MagicMock(spec=discord.Role)
     focs_role.name = "FOCS"
     focs_role.position = 5
-    guild.roles = [focs_role]
+    kl_role = MagicMock(spec=discord.Role)
+    kl_role.name = "KL Main Campus"
+    kl_role.position = 4
+    guild.roles = [focs_role, kl_role]
 
     await db.set_guild_email_verification(guild.id, enabled=True)
 
@@ -1661,14 +1664,21 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     user_c.remove_roles = AsyncMock()
     user_c.add_roles = AsyncMock()
 
-    # User D (Tier 1: verified in DB without email, missing FOCS role because it was stripped earlier)
+    # User D (Tier 1: verified in DB without email, holds NO student role in this guild)
     user_d = MagicMock(spec=discord.Member)
     user_d.id = 10004
     user_d.roles = []
     user_d.remove_roles = AsyncMock()
     user_d.add_roles = AsyncMock()
 
-    guild.members = [user_a, user_b, user_c, user_d]
+    # User E (Tier 1: past verified, still holds campus role but FOCS was stripped earlier)
+    user_e = MagicMock(spec=discord.Member)
+    user_e.id = 10005
+    user_e.roles = [kl_role]
+    user_e.remove_roles = AsyncMock()
+    user_e.add_roles = AsyncMock()
+
+    guild.members = [user_a, user_b, user_c, user_d, user_e]
 
     def _get_m(uid):
         if uid == 10001:
@@ -1679,6 +1689,8 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
             return user_c
         elif uid == 10004:
             return user_d
+        elif uid == 10005:
+            return user_e
         return None
 
     guild.get_member.side_effect = _get_m
@@ -1700,18 +1712,23 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
 
     # Record User D without email (past verified user)
     await db.record_verification(10004, "hash_d", "M", campus_code="W", level_code="R")
+    await db.record_verification(10005, "hash_e", "M", campus_code="W", level_code="R")
 
-    # 1. Enforcement disabled (default): User A's role is PRESERVED, User D's missing role is RESTORED!
+    # 1. Enforcement disabled (default): User A's role is PRESERVED (INC-2026-09A), User E's
+    #    missing FOCS role is RESTORED, but User D (no student role here) gets nothing new.
     summary_default = await service.reconcile_verified_members(guild)
     user_a.remove_roles.assert_not_called()
     user_b.add_roles.assert_called_once()
-    user_d.add_roles.assert_called_once()
+    user_d.add_roles.assert_not_called()
+    user_e.add_roles.assert_called_once()
+    assert focs_role in user_e.add_roles.call_args.args
     assert summary_default["unauthorized_cleaned"] == 0
     assert summary_default["restored"] >= 2
 
     # 2. Enforcement enabled: User A & User D have their roles stripped
     user_a.roles = [focs_role]
     user_d.roles = [focs_role]
+    user_e.roles = []
     await db.set_guild_email_enforcement(guild.id, enabled=True)
     user_b.add_roles.reset_mock()
     user_c.remove_roles.reset_mock()

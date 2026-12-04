@@ -229,6 +229,9 @@ class VerificationCog(commands.Cog, name="Verification"):
                     mutual_guilds,
                     campus_role_name=campus_role,
                     level_role_name=level_role,
+                    is_email_verified=bool(details.get("student_email_hash")),
+                    student_id_hash=details.get("student_id_hash"),
+                    email_hash=details.get("student_email_hash"),
                 )
                 if details.get("is_alumni"):
                     try:

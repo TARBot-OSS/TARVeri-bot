@@ -511,18 +511,20 @@ class VerificationRepoMixin(BaseRepoMixin):
         return await cursor.fetchall()
 
     async def get_user_audit_logs(
-        self, user_id: int, limit: int = 10, offset: int = 0
+        self, user_id: int, limit: int = 10, offset: int = 0, guild_id: int | None = None
     ) -> list[tuple[str, str, str, str | None, int | None, str]]:
-        """Retrieves audit log entries specifically associated with a user ID."""
+        """Retrieves audit log entries for a user ID, optionally scoped to one guild."""
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
         await self.flush_audit_log()
+        guild_clause = " AND guild_id = ?" if guild_id is not None else ""
+        params: tuple[Any, ...] = (user_id, guild_id) if guild_id is not None else (user_id,)
         cursor = await self._conn.execute(
-            """SELECT timestamp, level, event_type, guild_name, user_id, message
+            f"""SELECT timestamp, level, event_type, guild_name, user_id, message
                FROM audit_log
-               WHERE user_id = ?
+               WHERE user_id = ?{guild_clause}
                ORDER BY id DESC
                LIMIT ? OFFSET ?""",
-            (user_id, limit, offset),
+            (*params, limit, offset),
         )
         return await cursor.fetchall()
