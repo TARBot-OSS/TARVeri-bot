@@ -1319,3 +1319,58 @@ async def test_admin_dashboard_src_role_controls(tmp_path):
     assert "SRC Roles Removed" in embed.description
 
     await db.close()
+
+
+def _mass_view_interaction(guild, admin_user, embed=None):
+    inter = MagicMock(spec=discord.Interaction)
+    inter.guild = guild
+    inter.user = admin_user
+    inter.response.defer = AsyncMock()
+    inter.followup.send = AsyncMock()
+    inter.message = MagicMock()
+    inter.message.embeds = [embed] if embed else []
+    inter.message.edit = AsyncMock()
+    return inter
+
+
+@pytest.mark.asyncio
+async def test_mass_revocation_view_targets_message_action_and_keeps_view_intact(tmp_path):
+    db = Database(str(tmp_path / "view_target.db"))
+    await db.connect()
+    try:
+        service = MagicMock()
+        service.db = db
+        service.execute_approved_mass_revocation = AsyncMock(return_value=(True, "ok"))
+        service.reject_mass_revocation = AsyncMock(return_value=(False, "⚠️ already decided"))
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 5566
+        admin_user = MagicMock(spec=discord.Member)
+        admin_user.guild_permissions.administrator = True
+        admin_user.mention = "<@1>"
+
+        await db.create_pending_mass_action("MREV-OLD", guild.id, "STRAY_UNVERIFIED_CLEANUP", [1, 2], "older")
+        await db.create_pending_mass_action("MREV-NEW", guild.id, "EMAIL_POLICY_REVOCATION", [3, 4], "newer")
+        embed = discord.Embed(title="alert")
+        embed.add_field(name="📋 Action ID", value="`MREV-OLD`")
+
+        view = MassRevocationApprovalView(service=service)
+        inter = _mass_view_interaction(guild, admin_user, embed)
+        await view.children[0].callback(inter)
+        service.execute_approved_mass_revocation.assert_called_once_with(guild, "MREV-OLD", admin=admin_user)
+        assert inter.message.edit.call_args.kwargs["view"] is None
+        assert all(not child.disabled for child in view.children)
+
+        # Failed decision: message untouched, error relayed.
+        inter_rej = _mass_view_interaction(guild, admin_user, embed)
+        await view.children[1].callback(inter_rej)
+        inter_rej.message.edit.assert_not_called()
+        inter_rej.followup.send.assert_called_once_with("⚠️ already decided", ephemeral=True)
+
+        # Without an embed the fallback finds STRAY_UNVERIFIED_CLEANUP actions too.
+        await db.update_pending_mass_action_status("MREV-NEW", "REJECTED")
+        service.execute_approved_mass_revocation.reset_mock()
+        inter_fb = _mass_view_interaction(guild, admin_user)
+        await view.children[0].callback(inter_fb)
+        service.execute_approved_mass_revocation.assert_called_once_with(guild, "MREV-OLD", admin=admin_user)
+    finally:
+        await db.close()

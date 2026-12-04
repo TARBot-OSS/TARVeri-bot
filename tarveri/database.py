@@ -5,10 +5,12 @@ Asynchronous SQLite database layer with WAL mode, indexing, schema versioning, a
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gzip
 import logging
 import os
 import shutil
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -459,7 +461,6 @@ _SCHEMA_INDEXES_SQL = """
 CREATE INDEX IF NOT EXISTS idx_verifications_alumni ON verifications(is_alumni);
 CREATE INDEX IF NOT EXISTS idx_verifications_expiry ON verifications(card_expiry_date);
 CREATE INDEX IF NOT EXISTS idx_verifications_expiry_alumni ON verifications(is_alumni, card_expiry_date);
-CREATE INDEX IF NOT EXISTS idx_verifications_email_hash ON verifications(student_email_hash);
 """
 
 # Columns added to tables created by earlier releases, in order. Each is added only when missing.
@@ -524,6 +525,25 @@ _COLUMN_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
 )
+
+
+async def _ensure_unique_email_hash_index(conn: aiosqlite.Connection) -> None:
+    """One student email may back only one verification. Legacy duplicates keep the plain index."""
+    try:
+        await conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_verifications_email_hash_unique "
+            "ON verifications(student_email_hash) WHERE student_email_hash IS NOT NULL;"
+        )
+    except (sqlite3.IntegrityError, aiosqlite.IntegrityError) as exc:
+        logger.warning(
+            f"Duplicate student email hashes in verifications; unique email index not created: {exc}. "
+            "Resolve the duplicates so it can be created on next start."
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_verifications_email_hash ON verifications(student_email_hash);"
+        )
+    else:
+        await conn.execute("DROP INDEX IF EXISTS idx_verifications_email_hash;")
 
 
 async def _apply_column_migrations(conn: aiosqlite.Connection) -> None:
@@ -643,6 +663,10 @@ class Database(
         self._conn: aiosqlite.Connection | None = None
         self._audit_buffer: list[tuple[Any, ...]] = []
         self._audit_flush_task: asyncio.Task[None] | None = None
+        # One shared connection: transactions from different tasks must not interleave
+        self._tx_lock = asyncio.Lock()
+        self._tx_owner: asyncio.Task[Any] | None = None
+        self._tx_depth = 0
         self.runtime_settings: dict[str, float | int] = default_runtime_values()
         # guild_id -> trusted admin role ID (0 = none). Read by the synchronous admin check.
         self.admin_role_ids: dict[int, int] = {}
@@ -673,6 +697,7 @@ class Database(
         await self._conn.executescript(_SCHEMA_TABLES_SQL)
         await _apply_column_migrations(self._conn)
         await self._conn.executescript(_SCHEMA_INDEXES_SQL)
+        await _ensure_unique_email_hash_index(self._conn)
         await _apply_data_migrations(self._conn)
 
         await self.load_runtime_settings()
@@ -723,23 +748,28 @@ class Database(
     async def set_runtime_setting(self, key: str, value: float | int, updated_by: int) -> None:
         if key not in SETTINGS_BY_KEY:
             raise KeyError(key)
-        await self._conn.execute(
-            """INSERT INTO runtime_settings (key, value, updated_by, updated_at)
-               VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-               ON CONFLICT(key) DO UPDATE SET
-                   value = excluded.value,
-                   updated_by = excluded.updated_by,
-                   updated_at = excluded.updated_at;""",
-            (key, str(value), updated_by),
-        )
-        await self._conn.commit()
+        if not self._conn:
+            raise RuntimeError("Database connection is not open.")
+        async with self.transaction() as conn:
+            await conn.execute(
+                """INSERT INTO runtime_settings (key, value, updated_by, updated_at)
+                   VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(key) DO UPDATE SET
+                       value = excluded.value,
+                       updated_by = excluded.updated_by,
+                       updated_at = excluded.updated_at;""",
+                (key, str(value), updated_by),
+            )
         self.runtime_settings[key] = value
 
     async def close(self) -> None:
         """Flushes SQLite WAL to disk and closes the connection cleanly."""
-        if self._audit_flush_task is not None:
-            self._audit_flush_task.cancel()
-            self._audit_flush_task = None
+        task, self._audit_flush_task = self._audit_flush_task, None
+        if task is not None:
+            task.cancel()
+            # Let an in-flight flush roll back and release the transaction lock before the final flush
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await self.flush_audit_log()
         if self._conn:
             try:
@@ -756,23 +786,50 @@ class Database(
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
         """Async context manager providing atomic SQLite transaction semantics.
 
-        Supports nested transaction calls via depth tracking.
-        Automatically commits on the outermost block exit, and rolls back on exception.
+        The outermost block holds `_tx_lock`, so transactions from other tasks wait instead of
+        interleaving on the shared connection. A nested block in the same task is a SAVEPOINT:
+        its failure rolls back only the nested work. Any exit by exception (including
+        `asyncio.CancelledError`) rolls back.
         """
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
 
-        self._tx_depth = getattr(self, "_tx_depth", 0) + 1
-        try:
-            yield self._conn
-            if self._tx_depth == 1:
+        # The owning task, not a ContextVar: child tasks inherit context and would skip the lock
+        if self._tx_owner is not None and self._tx_owner is asyncio.current_task():
+            self._tx_depth += 1
+            savepoint = f"tarveri_sp_{self._tx_depth}"
+            try:
+                await self._conn.execute(f"SAVEPOINT {savepoint}")
+                try:
+                    yield self._conn
+                except BaseException:
+                    await self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    await self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                    raise
+                await self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            finally:
+                self._tx_depth -= 1
+            return
+
+        async with self._tx_lock:
+            self._tx_owner = asyncio.current_task()
+            self._tx_depth = 1
+            try:
+                # Explicit BEGIN: otherwise a nested SAVEPOINT would open, and its RELEASE commit, the transaction
+                if not self._conn.in_transaction:
+                    await self._conn.execute("BEGIN")
+                yield self._conn
                 await self._conn.commit()
-        except Exception:
-            if self._conn:
-                await self._conn.rollback()
-            raise
-        finally:
-            self._tx_depth -= 1
+            except BaseException:
+                if self._conn:
+                    try:
+                        await self._conn.rollback()
+                    except Exception as rb_exc:
+                        logger.error(f"Transaction rollback failed: {rb_exc}")
+                raise
+            finally:
+                self._tx_owner = None
+                self._tx_depth = 0
 
     async def checkpoint_wal(self, mode: str = "PASSIVE") -> None:
         """Flushes the SQLite write-ahead log (WAL) into the main database file."""
@@ -1063,7 +1120,7 @@ class Database(
                 u_id = None
 
         self._audit_buffer.append((ts, level, event_type, g_id, g_name, u_id, message))
-        if self._audit_flush_task is None:
+        if self._audit_flush_task is None or self._audit_flush_task.done():
             self._audit_flush_task = asyncio.create_task(self._audit_flush_loop())
         if len(self._audit_buffer) >= self.runtime_settings["audit_flush_batch_size"]:
             await self.flush_audit_log()
@@ -1081,6 +1138,10 @@ class Database(
                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     rows,
                 )
+        except asyncio.CancelledError:
+            # Rolled back: requeue so the final flush in close() still writes them
+            self._audit_buffer[:0] = rows
+            raise
         except Exception as e:
             logger.error(f"Failed to insert {len(rows)} audit log entries into DB: {e}")
 

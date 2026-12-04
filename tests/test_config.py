@@ -1,5 +1,8 @@
+import pytest
+
 from tarveri.config import (
     hash_student_id,
+    is_valid_student_email,
     mask_student_id,
     parse_student_id,
     validate_student_id,
@@ -310,3 +313,27 @@ def test_role_resolvers_and_bounce_patterns():
     # Ignored sending quota errors
     is_bounce3, _, _ = is_smtp_bounce_error("550 Daily sending limit exceeded")
     assert is_bounce3 is False
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "a@x\n.tarc.edu.my",
+        "a@evil.com\r\nbcc.tarc.edu.my",
+        "a@ .tarc.edu.my",
+        "a@x..tarc.edu.my",
+        "a@.tarc.edu.my",
+        "a@x\x00.tarc.edu.my",
+        "a@-x.tarc.edu.my",
+        "a@x-.tarc.edu.my",
+        "a@tarc.edu.my.",
+        "a\n@tarc.edu.my",
+    ],
+)
+def test_student_email_rejects_malformed_domain(email):
+    assert is_valid_student_email(email) is False
+
+
+@pytest.mark.parametrize("email", ["a.b@student.tarc.edu.my", "x_y@tarc.edu.my", "q@sub-1.tarc.edu.my"])
+def test_student_email_accepts_valid_domains(email):
+    assert is_valid_student_email(email) is True

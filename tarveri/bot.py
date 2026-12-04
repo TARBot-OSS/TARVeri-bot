@@ -296,6 +296,10 @@ class TARVeriBot(commands.Bot):
             if self.console_service:
                 self.console_service.start()
 
+            # setup_hook() ran before the guild cache filled, so enabled guilds only get workers now
+            if self.random_tag_service:
+                await self.random_tag_service.refresh_all_workers()
+
             # Run startup diagnostics and self-healing across connected guilds
             async def _startup_self_healing() -> None:
                 try:

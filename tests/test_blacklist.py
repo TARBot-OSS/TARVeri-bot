@@ -405,3 +405,43 @@ async def test_blacklist_member_join_alert(in_memory_db, secret_key):
     embed = log_channel.send.call_args[1]["embed"]
     assert "Blacklisted User Joined" in embed.title
     assert "Server raider" in [f.value for f in embed.fields if f.name == "📝 Reason"][0]
+
+
+@pytest.mark.asyncio
+async def test_student_id_blacklist_normalizes_like_verification(in_memory_db, secret_key):
+    """Full-width, zero-width and dashed IDs must hash to the same value verification uses."""
+    bot = MagicMock(spec=discord.Client)
+    bot.guilds = []
+    service = VerificationService(
+        bot=bot, db=in_memory_db, secret=secret_key, rate_limiter=RateLimiter(max_attempts=5, window_seconds=60)
+    )
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 333
+    guild.name = "Norm Guild"
+    guild.roles = []
+
+    messy_id = "２３wmd​-09867 "
+    canonical_hash = hash_student_id("23WMD09867", secret_key)
+
+    ok, msg = await service.blacklist_target(guild=guild, target_type="STUDENT_ID", raw_value=messy_id)
+    assert ok is True, msg
+    assert (await in_memory_db.is_blacklisted(guild.id, student_id_hash=canonical_hash))[0] is True
+
+    ok, msg = await service.unblacklist_target(guild=guild, target_type="STUDENT_ID", raw_value="23-WMD-09867")
+    assert ok is True, msg
+    assert (await in_memory_db.is_blacklisted(guild.id, student_id_hash=canonical_hash))[0] is False
+
+
+@pytest.mark.asyncio
+async def test_blacklist_check_fails_closed_on_db_error(in_memory_db, secret_key, monkeypatch):
+    """A failing blacklist lookup must block the role grant, not bypass the blacklist."""
+    bot = MagicMock(spec=discord.Client)
+    bot.guilds = []
+    service = VerificationService(
+        bot=bot, db=in_memory_db, secret=secret_key, rate_limiter=RateLimiter(max_attempts=5, window_seconds=60)
+    )
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 444
+    monkeypatch.setattr(in_memory_db, "is_blacklisted", AsyncMock(side_effect=RuntimeError("db locked")))
+    assert await service._is_blacklisted_in_guild(guild, 1, "id_hash", "email_hash") is True
+    assert await service._alumni_role_blocked(guild, 1, "id_hash", "email_hash") is True

@@ -921,3 +921,158 @@ async def test_get_resolved_guest_tickets(tmp_path):
         assert [r["channel_id"] for r in limited] == [1004, 1003]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_nested_transaction_failure_keeps_outer_write(tmp_path):
+    """A caught error in a nested block (e.g. flush_audit_log) must not wipe the outer insert."""
+    db = Database(str(tmp_path / "nested.db"))
+    await db.connect()
+    async with db.transaction():
+        await db.record_verification(1, "hash-1", "M")
+        with pytest.raises(sqlite3.IntegrityError):
+            async with db.transaction():
+                await db.record_verification(1, "hash-dup", "M")  # same user -> PK collision
+        await db.record_verification(2, "hash-2", "M")
+    assert await db.total_verified() == 2
+    assert db._conn.in_transaction is False
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_nested_success_is_rolled_back_with_outer(tmp_path):
+    """RELEASE of the first savepoint must not commit: the outer block still owns atomicity."""
+    db = Database(str(tmp_path / "nested2.db"))
+    await db.connect()
+    with pytest.raises(RuntimeError):
+        async with db.transaction():
+            await db.record_verification(1, "hash-1", "M")  # nested via record_verification
+            raise RuntimeError("boom")
+    assert await db.total_verified() == 0
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_transaction_rollback_does_not_wipe_other_task(tmp_path):
+    import asyncio
+
+    db = Database(str(tmp_path / "concurrent.db"))
+    await db.connect()
+    a_inside = asyncio.Event()
+
+    async def writer_a():
+        async with db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO verifications (discord_user_id, student_id_hash, faculty_code, verified_at) "
+                "VALUES (1, 'h1', 'M', 'now')"
+            )
+            a_inside.set()
+            await asyncio.sleep(0.05)
+
+    async def failer_b():
+        await a_inside.wait()
+        async with db.transaction():
+            raise RuntimeError("b failed")
+
+    results = await asyncio.gather(writer_a(), failer_b(), return_exceptions=True)
+    assert results[0] is None
+    assert isinstance(results[1], RuntimeError)
+    assert await db.total_verified() == 1
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_transaction_rolls_back_and_releases_lock(tmp_path):
+    import asyncio
+
+    db = Database(str(tmp_path / "cancel.db"))
+    await db.connect()
+    inside = asyncio.Event()
+
+    async def stuck():
+        async with db.transaction():
+            await db.record_verification(1, "h1", "M")
+            inside.set()
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(stuck())
+    await inside.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert db._conn.in_transaction is False
+    assert not db._tx_lock.locked()
+    assert await db.total_verified() == 0
+    async with db.transaction():  # lock usable again
+        await db.record_verification(2, "h2", "M")
+    assert await db.total_verified() == 1
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_set_runtime_setting_requires_connection(tmp_path):
+    db = Database(str(tmp_path / "rt.db"))
+    with pytest.raises(RuntimeError):
+        await db.set_runtime_setting("audit_flush_batch_size", 10, 1)
+
+
+@pytest.mark.asyncio
+async def test_log_restarts_dead_flush_task_and_close_awaits_it(tmp_path):
+    import asyncio
+
+    db = Database(str(tmp_path / "flush.db"))
+    await db.connect()
+    await db.log("INFO", "T", "first")
+    first = db._audit_flush_task
+    first.cancel()
+    await asyncio.gather(first, return_exceptions=True)
+    await db.log("INFO", "T", "second")
+    assert db._audit_flush_task is not first
+    assert not db._audit_flush_task.done()
+    flush_task = db._audit_flush_task
+    await db.close()
+    assert flush_task.done()
+
+    db2 = Database(str(tmp_path / "flush.db"))
+    await db2.connect()
+    cursor = await db2._conn.execute("SELECT COUNT(*) FROM audit_log WHERE event_type = 'T'")
+    assert (await cursor.fetchone())[0] == 2
+    await db2.close()
+
+
+@pytest.mark.asyncio
+async def test_student_email_hash_is_unique(tmp_path):
+    db = Database(str(tmp_path / "email_unique.db"))
+    await db.connect()
+    await db.record_verification(1, "h1", "M", student_email_hash="e1")
+    await db.record_verification(2, "h2", "M")  # NULLs never collide
+    await db.record_verification(3, "h3", "M")
+    with pytest.raises(sqlite3.IntegrityError):
+        await db.record_verification(4, "h4", "M", student_email_hash="e1")
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_legacy_duplicate_email_hashes_do_not_block_startup(tmp_path, caplog):
+    path = str(tmp_path / "legacy_dupes.db")
+    db = Database(path)
+    await db.connect()
+    await db._conn.execute("DROP INDEX idx_verifications_email_hash_unique")
+    for uid, sid in ((1, "h1"), (2, "h2")):
+        await db._conn.execute(
+            "INSERT INTO verifications (discord_user_id, student_id_hash, faculty_code, verified_at, student_email_hash) "
+            "VALUES (?, ?, 'M', 'now', 'dup')",
+            (uid, sid),
+        )
+    await db._conn.commit()
+    await db.close()
+
+    db = Database(path)
+    with caplog.at_level("WARNING", logger="tarveri"):
+        await db.connect()
+    assert "unique email index not created" in caplog.text
+    cursor = await db._conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_verifications_email%'"
+    )
+    assert [r[0] for r in await cursor.fetchall()] == ["idx_verifications_email_hash"]
+    await db.close()

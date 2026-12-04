@@ -1390,3 +1390,59 @@ async def test_reconcile_resolved_ticket_threads(tmp_path):
         th_cls.edit.assert_not_called()
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_bare_lowercase_referral_code_is_consumed_once(tmp_path):
+    """Regression: `abc123` must lock the stored `TAR-ABC123` row, not leave it ACTIVE for reuse."""
+    from tarveri.db.guest_repo import normalize_referral_code
+
+    assert normalize_referral_code(" tar-ab c123 ") == "TAR-ABC123"
+    assert normalize_referral_code("abc123") == "TAR-ABC123"
+
+    db = Database(str(tmp_path / "ref_norm.db"))
+    await db.connect()
+    service = GuestService(MagicMock(spec=discord.Client), db, admin_role_name="TARVeri Admin")
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 4242
+    guild.name = "Test Server"
+    guild.roles = []
+    referrer = MagicMock(spec=discord.Member)
+    referrer.id = 777
+    _, code = await service.create_referral_code(guild.id, referrer, ttl_hours=48)
+    bare = code.removeprefix("TAR-").lower()
+
+    parent = MagicMock(spec=discord.TextChannel)
+    parent.name = "approvals"
+    perms = MagicMock(view_channel=True, create_private_threads=True, send_messages_in_threads=True)
+    parent.permissions_for.return_value = perms
+    parent.set_permissions = AsyncMock()
+    parent.overwrites_for = MagicMock(return_value=MagicMock())
+    thread = MagicMock(spec=discord.Thread)
+    thread.id = 5151
+    thread.mention = "<#5151>"
+    thread.parent = parent
+    thread.add_user = AsyncMock()
+    parent.create_thread = AsyncMock(return_value=thread)
+    guild.text_channels = [parent]
+    guild.get_thread = MagicMock(return_value=thread)
+
+    applicant = MagicMock(spec=discord.Member)
+    applicant.id = 888
+    applicant.display_name = "Friend"
+    applicant.roles = []
+    ok, _, _ = await service.open_guest_review_ticket(guild=guild, applicant=applicant, referral_code=bare)
+    assert ok is True
+    assert (await db.get_referral_code(code, guild.id))["status"] == "PENDING_APPROVAL"
+    ticket = await db.get_guest_ticket_by_channel(thread.id)
+    assert ticket["referral_code"] == code
+
+    # Second applicant with the same bare code is refused
+    applicant2 = MagicMock(spec=discord.Member)
+    applicant2.id = 889
+    applicant2.display_name = "Other"
+    applicant2.roles = []
+    ok2, _, _ = await service.open_guest_review_ticket(guild=guild, applicant=applicant2, referral_code=bare)
+    assert ok2 is False
+    await db.close()

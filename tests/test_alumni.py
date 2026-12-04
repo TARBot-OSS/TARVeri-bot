@@ -409,3 +409,75 @@ async def test_existing_alumni_role_discovery_and_reuse(tmp_path):
         guild.create_role.assert_not_called()
     finally:
         await db.close()
+
+
+def _alumni_guild(user_id: int):
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 665545
+    guild.name = "Policy Campus"
+    guild.chunked = True
+    alumni_role = MagicMock(spec=discord.Role)
+    alumni_role.id = 110023
+    alumni_role.name = "TARUMT Alumni"
+    alumni_role.position = 4
+    guild.roles = [alumni_role]
+    bot_member = MagicMock(spec=discord.Member)
+    bot_member.guild_permissions.manage_roles = True
+    bot_member.top_role = MagicMock(spec=discord.Role, position=10)
+    guild.me = bot_member
+    member = MagicMock(spec=discord.Member)
+    member.id = user_id
+    member.roles = []
+    member.add_roles = AsyncMock()
+    guild.get_member = MagicMock(return_value=member)
+    guild.fetch_member = AsyncMock(return_value=member)
+    return guild, member
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy", ["blacklist", "email_enforced"])
+async def test_alumni_role_respects_blacklist_and_email_enforcement(tmp_path, policy):
+    db = Database(str(tmp_path / "alumni_policy.db"))
+    await db.connect()
+    try:
+        bot = MagicMock(spec=discord.Client)
+        service = VerificationService(bot=bot, db=db, secret="s", rate_limiter=RateLimiter())
+        user_id = 77001
+        await db.record_verification(user_id, "hash_alumni_bl", "B")
+        await db.record_alumni_claim(user_id, 2024, None)
+        guild, member = _alumni_guild(user_id)
+        bot.guilds = [guild]
+        if policy == "blacklist":
+            await db.add_to_blacklist(guild.id, "STUDENT_ID", "hash_alumni_bl", reason="fraud")
+        else:
+            await db.set_guild_email_verification(guild.id, True)
+            await db.set_guild_email_enforcement(guild.id, True)
+
+        stats = await service.reconcile_alumni_members(guild)
+        assert stats["restored"] == 0
+        assert await service.sync_alumni_role_across_guilds(user_id, [guild]) == []
+        result = await service.claim_alumni_status(user_id, "alum", 2024)
+        assert result["success"] is True and result["guilds_updated"] == 0
+        member.add_roles.assert_not_called()
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_alumni_role_allowed_when_email_required_but_not_enforced(tmp_path):
+    db = Database(str(tmp_path / "alumni_policy_ok.db"))
+    await db.connect()
+    try:
+        bot = MagicMock(spec=discord.Client)
+        service = VerificationService(bot=bot, db=db, secret="s", rate_limiter=RateLimiter())
+        user_id = 77002
+        await db.record_verification(user_id, "hash_alumni_ok", "B")
+        await db.record_alumni_claim(user_id, 2024, None)
+        guild, member = _alumni_guild(user_id)
+        bot.guilds = [guild]
+        await db.set_guild_email_verification(guild.id, True)
+
+        # Past-verified alumni keep the email exemption unless enforcement is on (INC-2026-09A).
+        assert await service.sync_alumni_role_across_guilds(user_id, [guild]) == [guild.name]
+    finally:
+        await db.close()

@@ -924,3 +924,45 @@ async def test_dropout_slash_command(tmp_path):
     assert isinstance(modal_arg, StudentDropoutConfirmModal)
 
     await db.close()
+
+
+@pytest.mark.asyncio
+async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_path):
+    db = Database(str(tmp_path / "dropout_blacklist.db"))
+    await db.connect()
+    try:
+        guild = MagicMock(spec=discord.Guild)
+        guild.id = 4321
+        guild.name = "Blacklisting Campus"
+        guild.roles = []
+        guest_role = MagicMock(spec=discord.Role)
+        guest_role.name = "Guest(Approved)"
+        guest_role.position = 2
+        guild.create_role = AsyncMock(return_value=guest_role)
+        me = MagicMock()
+        me.guild_permissions.manage_roles = True
+        me.top_role.position = 10
+        guild.me = me
+
+        bot = MagicMock()
+        bot.guilds = [guild]
+        service = VerificationService(bot, db, "secret", RateLimiter())
+
+        user_id = 554434
+        await db.record_verification(user_id, "hash_drop_bl", "M", campus_code="W", level_code="R")
+        # Banned by student ID hash only: the hash must be captured before the record is deleted.
+        await db.add_to_blacklist(guild.id, "STUDENT_ID", "hash_drop_bl", reason="fraud")
+
+        member = MagicMock(spec=discord.Member)
+        member.id = user_id
+        member.roles = []
+        member.remove_roles = AsyncMock()
+        member.add_roles = AsyncMock()
+        guild.get_member.return_value = member
+
+        result = await service.process_student_dropout(member, reason="Gap year")
+        assert result["success"] is True
+        assert result["guest_guilds_granted"] == 0
+        member.add_roles.assert_not_called()
+    finally:
+        await db.close()

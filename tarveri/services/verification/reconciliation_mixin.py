@@ -459,11 +459,11 @@ class ReconciliationMixin(BaseVerificationMixin):
         }
         stats["db_migrated"] = await self.db.backfill_legacy_verifications(default_campus=default_campus_code)
         if default_level_code and self.db._conn:
-            cursor = await self.db._conn.execute(
-                "UPDATE verifications SET level_code = ? WHERE level_code IS NULL",
-                (default_level_code,),
-            )
-            await self.db._conn.commit()
+            async with self.db.transaction() as conn:
+                cursor = await conn.execute(
+                    "UPDATE verifications SET level_code = ? WHERE level_code IS NULL",
+                    (default_level_code,),
+                )
             stats["db_migrated"] += cursor.rowcount
 
         target_guilds = [guild] if guild else list(self.bot.guilds)
@@ -515,6 +515,16 @@ class ReconciliationMixin(BaseVerificationMixin):
 
             summary["checked"] += 1
             if alumni_role not in getattr(member, "roles", []):
+                try:
+                    details = await self.db.get_verification_details(user_id)
+                except Exception:
+                    details = None
+                if not isinstance(details, dict):
+                    details = {}
+                if await self._alumni_role_blocked(
+                    guild, user_id, details.get("student_id_hash"), details.get("student_email_hash")
+                ):
+                    continue
                 try:
                     await member.add_roles(
                         alumni_role,

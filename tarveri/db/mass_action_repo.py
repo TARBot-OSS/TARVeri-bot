@@ -71,17 +71,17 @@ class MassActionRepoMixin(BaseRepoMixin):
     async def get_active_pending_mass_action_for_guild(
         self,
         guild_id: int,
-        action_type: str = "EMAIL_POLICY_REVOCATION",
+        action_type: str | None = "EMAIL_POLICY_REVOCATION",
     ) -> dict[str, Any] | None:
-        """Checks if there is an active PENDING mass action of the given type for a guild."""
+        """Checks if there is an active PENDING mass action of the given type (any type when None) for a guild."""
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
         cursor = await self._conn.execute(
             """SELECT action_id, guild_id, action_type, user_ids_json, reason, created_at, status, decided_by_id, decided_at
                FROM pending_mass_actions
-               WHERE guild_id = ? AND action_type = ? AND status = 'PENDING'
+               WHERE guild_id = ? AND (? IS NULL OR action_type = ?) AND status = 'PENDING'
                ORDER BY created_at DESC LIMIT 1""",
-            (int(guild_id), action_type),
+            (int(guild_id), action_type, action_type),
         )
         row = await cursor.fetchone()
         if not row:
@@ -108,7 +108,7 @@ class MassActionRepoMixin(BaseRepoMixin):
         status: str,
         decided_by_id: int | None = None,
     ) -> bool:
-        """Updates the status of a pending mass action (e.g. APPROVED, REJECTED, EXPIRED)."""
+        """Atomically decides a PENDING mass action (APPROVED, REJECTED, EXPIRED); False if already decided."""
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
         ts = now_formatted()
@@ -116,7 +116,7 @@ class MassActionRepoMixin(BaseRepoMixin):
             cursor = await conn.execute(
                 """UPDATE pending_mass_actions
                    SET status = ?, decided_by_id = ?, decided_at = ?
-                   WHERE action_id = ?""",
+                   WHERE action_id = ? AND status = 'PENDING'""",
                 (status, decided_by_id, ts, action_id),
             )
             return cursor.rowcount > 0
