@@ -437,6 +437,10 @@ class GuestService:
         2. Configured global admin role name (self.admin_role_name or 'TARVeri Admin')
         3. Common administrative role names: 'Admin', 'Administrator', 'Staff', 'Moderator', 'Mod'
         4. Server roles with Administrator or Manage Guild permissions.
+
+        When the guild has a captured admin role ID (`db.admin_role_ids`), that exact role wins and
+        name matches must also grant Administrator / Manage Server: anyone with Manage Roles can
+        create a role with the admin name.
         """
         if not guild or not hasattr(guild, "roles"):
             return None
@@ -445,13 +449,26 @@ class GuestService:
         if not roles:
             return None
 
+        def _grants_admin(r: discord.Role) -> bool:
+            perms = getattr(r, "permissions", None)
+            return bool(perms and (getattr(perms, "administrator", False) or getattr(perms, "manage_guild", False)))
+
+        ids = getattr(self.db, "admin_role_ids", None)
+        captured_id = ids.get(guild.id, 0) if isinstance(ids, dict) else None
+        # Legacy DB without the ID cache (e.g. mock DBs): name matches are trusted as before
+        name_ok = _grants_admin if isinstance(captured_id, int) else (lambda r: True)
+        if isinstance(captured_id, int) and captured_id > 0:
+            for r in roles:
+                if getattr(r, "id", None) == captured_id:
+                    return r
+
         # 1. Guild-specific configured role from database
         try:
             settings = await self.db.get_guild_settings(guild.id)
             if settings and len(settings) > 4 and settings[4]:
                 guild_admin_role_name = settings[4].strip()
                 for r in roles:
-                    if r.name == guild_admin_role_name or r.name.lower() == guild_admin_role_name.lower():
+                    if r.name.lower() == guild_admin_role_name.lower() and name_ok(r):
                         return r
         except Exception as e:
             logger.debug(f"Failed to fetch guild settings for admin role check: {e}")
@@ -459,7 +476,7 @@ class GuestService:
         # 2. Configured global name
         if self.admin_role_name:
             for r in roles:
-                if r.name == self.admin_role_name or r.name.lower() == self.admin_role_name.lower():
+                if r.name.lower() == self.admin_role_name.lower() and name_ok(r):
                     return r
 
         # 3. Known administrative aliases
@@ -478,15 +495,14 @@ class GuestService:
         )
         for alias in aliases:
             for r in roles:
-                if r.name.lower() == alias:
+                if r.name.lower() == alias and name_ok(r):
                     return r
 
         # 4. Roles with Administrator or Manage Guild permissions (highest role first)
         for r in reversed(roles):
             if getattr(r, "is_default", lambda: False)():
                 continue
-            perms = getattr(r, "permissions", None)
-            if perms and (getattr(perms, "administrator", False) or getattr(perms, "manage_guild", False)):
+            if _grants_admin(r):
                 return r
 
         return None

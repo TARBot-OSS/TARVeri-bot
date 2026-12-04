@@ -282,7 +282,8 @@ class EmailService:
         )
 
         if not send_success:
-            if self.dlq_service and hasattr(self.dlq_service, "enqueue_email"):
+            # A hard bounce is permanent: retrying it from the DLQ only burns SMTP quota
+            if not self._last_bounce_info and self.dlq_service and hasattr(self.dlq_service, "enqueue_email"):
                 try:
                     await self.dlq_service.enqueue_email(
                         user_id=user_id,
@@ -568,8 +569,6 @@ class EmailService:
                 if primary_ok:
                     await self._primary_breaker.record_success()
                     return True
-                else:
-                    await self._primary_breaker.record_failure()
             except Exception as e:
                 primary_err = str(e)
                 logger.warning(
@@ -578,13 +577,14 @@ class EmailService:
                     e,
                     exc_info=True,
                 )
-                await self._primary_breaker.record_failure()
 
-        # Check for bounce on primary failure
-        if primary_err:
-            is_bounce, b_code, b_reason = is_smtp_bounce_error(primary_err)
+            # Classify before touching the breaker: a recipient hard bounce means the relay is healthy
+            # and the mailbox is dead, so it must not trip the breaker or be retried via fallback.
+            is_bounce, b_code, b_reason = is_smtp_bounce_error(primary_err or "")
             if is_bounce:
                 await self._handle_bounce_detected(to_email, b_code, b_reason)
+                return False
+            await self._primary_breaker.record_failure()
 
         # 2. Check if Fallback Direct SMTP Server is configured
         fallback_host = self.settings.smtp_fallback_host.strip()

@@ -158,7 +158,7 @@ class AlumniEmailConfirmationView(discord.ui.View):
         row=0,
     )
     async def on_alumni_verify(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        """Directly verifies user with their student ID + encrypted email, then presents AlumniClaimModal."""
+        """Verifies the student ID without email OTP (email is not attested), then presents AlumniClaimModal."""
         await interaction.response.defer(ephemeral=True, thinking=True)
         response_text = await self.service.perform_verification(
             interaction.user,
@@ -166,6 +166,15 @@ class AlumniEmailConfirmationView(discord.ui.View):
             raw_expiry_date=self.iso_expiry,
             raw_email=self.email,
         )
+        db = getattr(self.service, "db", None)
+        is_verified = bool(
+            db and hasattr(db, "get_verification_by_user") and await db.get_verification_by_user(interaction.user.id)
+        )
+        if not is_verified:
+            await interaction.followup.send(response_text, ephemeral=True)
+            schedule_ttl_delete(interaction, delay=60.0)
+            return
+
         lifecycle_view = StudentLifecycleResolutionView(self.service, self.service.db)
         await interaction.followup.send(
             f"✅ **Student ID Verified!**\n\n{response_text}\n\n"
@@ -185,39 +194,9 @@ class AlumniEmailConfirmationView(discord.ui.View):
     async def on_send_otp(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         """Proceeds to send OTP email to student email."""
         await interaction.response.defer(ephemeral=True, thinking=True)
-        server_name = interaction.guild.name if interaction.guild else "TARUMT Community"
-        send_result = await self.email_service.generate_and_send_otp(
-            user_id=interaction.user.id,
-            student_id=self.student_id,
-            email_address=self.email,
-            server_name=server_name,
-            card_expiry_date=self.raw_expiry,
+        await dispatch_otp_prompt(
+            interaction, self.service, self.email_service, self.student_id, self.email, self.raw_expiry
         )
-        if not send_result["success"]:
-            await interaction.followup.send(
-                f"❌ {send_result['error']}",
-                ephemeral=True,
-            )
-            schedule_ttl_delete(interaction, delay=30.0)
-            return
-
-        expire_ts = int(time.time()) + int(self.email_service.settings.email_otp_ttl_seconds)
-        embed = discord.Embed(
-            title="📬 Verification Code Sent!",
-            description=(
-                f"A 6-digit one-time verification code has been dispatched to:\n"
-                f"👉 `{mask_email(self.email)}`\n\n"
-                "**Next Steps:**\n"
-                "1️⃣ Check your student email inbox *(or Spam/Junk folder)*.\n"
-                "2️⃣ Click **Enter Verification Code** below or type `/otp <code>`.\n\n"
-                f"⏱️ **Code expires:** <t:{expire_ts}:R> *(at <t:{expire_ts}:t>)*"
-            ),
-            color=discord.Color.blue(),
-        )
-        embed.set_footer(text="TARVeri Email Security • AES-256 Encrypted at Rest")
-        view = OtpVerificationPromptView(self.service, self.email_service)
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-        schedule_ttl_delete(interaction, delay=float(self.email_service.settings.email_otp_ttl_seconds))
 
     @discord.ui.button(
         label="Continuing Studies (New ID)",
@@ -891,78 +870,9 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
         #    - SMTP usage is NOT restricted (restrict_smtp is False) and student provided an email
         should_send_otp = is_email_active and student_email_val and (guild_email_required or not restrict_smtp)
         if should_send_otp:
-            # Pre-flight validation: check rate limiting, ID format & uniqueness, and email domain & uniqueness
-            is_valid, preflight_err = await self.service.validate_preflight_for_otp(
-                user_id=interaction.user.id,
-                raw_student_id=student_id_val,
-                raw_email=student_email_val,
-                guild=interaction.guild,
+            await start_email_otp_flow(
+                interaction, self.service, self.email_service, student_id_val, student_email_val, raw_expiry
             )
-            if not is_valid:
-                await interaction.followup.send(preflight_err or "❌ Pre-flight check failed.", ephemeral=True)
-                schedule_ttl_delete(interaction, delay=30.0)
-                return
-
-            info = parse_student_id(student_id_val)
-            iso_expiry = (
-                parse_card_expiry_date(raw_expiry)
-                if raw_expiry
-                else estimate_student_card_expiry(student_id_val, info.level_code)
-            )
-            today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-
-            # If student card expiry date is in the past (graduated alumni cohort), offer Alumni Confirmation Gate
-            if iso_expiry and iso_expiry < today_iso:
-                confirm_embed = build_alumni_email_confirm_embed(
-                    student_id=student_id_val,
-                    email=student_email_val,
-                    iso_expiry=iso_expiry,
-                )
-                confirm_view = AlumniEmailConfirmationView(
-                    service=self.service,
-                    email_service=self.email_service,
-                    student_id=student_id_val,
-                    email=student_email_val,
-                    raw_expiry=raw_expiry,
-                    iso_expiry=iso_expiry,
-                )
-                await interaction.followup.send(embed=confirm_embed, view=confirm_view, ephemeral=True)
-                schedule_ttl_delete(interaction, delay=180.0)
-                return
-
-            server_name = interaction.guild.name if interaction.guild else "TARUMT Community"
-            send_result = await self.email_service.generate_and_send_otp(
-                user_id=interaction.user.id,
-                student_id=student_id_val,
-                email_address=student_email_val,
-                server_name=server_name,
-                card_expiry_date=raw_expiry,
-            )
-            if not send_result["success"]:
-                await interaction.followup.send(
-                    f"❌ {send_result['error']}",
-                    ephemeral=True,
-                )
-                schedule_ttl_delete(interaction, delay=30.0)
-                return
-
-            expire_ts = int(time.time()) + int(self.email_service.settings.email_otp_ttl_seconds)
-            embed = discord.Embed(
-                title="📬 Verification Code Sent!",
-                description=(
-                    f"A 6-digit one-time verification code has been dispatched to:\n"
-                    f"👉 `{mask_email(student_email_val)}`\n\n"
-                    "**Next Steps:**\n"
-                    "1️⃣ Check your student email inbox *(or Spam/Junk folder)*.\n"
-                    "2️⃣ Click **Enter Verification Code** below or type `/otp <code>`.\n\n"
-                    f"⏱️ **Code expires:** <t:{expire_ts}:R> *(at <t:{expire_ts}:t>)*"
-                ),
-                color=discord.Color.blue(),
-            )
-            embed.set_footer(text="TARVeri Email Security • AES-256 Encrypted at Rest")
-            view = OtpVerificationPromptView(self.service, self.email_service)
-            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-            schedule_ttl_delete(interaction, delay=float(self.email_service.settings.email_otp_ttl_seconds))
             return
 
         kwargs = {"raw_expiry_date": raw_expiry}
@@ -1027,6 +937,7 @@ class StudentOtpModal(discord.ui.Modal, title="🔢 Enter Verification Code"):
             pending.student_id,
             raw_expiry_date=pending.card_expiry_date,
             raw_email=pending.email,
+            email_attested=True,
         )
 
         embed = discord.Embed(
@@ -1139,3 +1050,92 @@ class OtpVerificationPromptView(discord.ui.View):
             )
             return
         logger.error("Unhandled error in OtpVerificationPromptView for item %s: %s", item, error, exc_info=error)
+
+
+async def dispatch_otp_prompt(
+    interaction: discord.Interaction,
+    service: VerificationService,
+    email_service: EmailService,
+    student_id: str,
+    email: str,
+    raw_expiry: str | None,
+) -> None:
+    """Sends the OTP email and the code-entry prompt. The interaction must already be deferred."""
+    server_name = interaction.guild.name if interaction.guild else "TARUMT Community"
+    send_result = await email_service.generate_and_send_otp(
+        user_id=interaction.user.id,
+        student_id=student_id,
+        email_address=email,
+        server_name=server_name,
+        card_expiry_date=raw_expiry,
+    )
+    if not send_result["success"]:
+        await interaction.followup.send(f"❌ {send_result['error']}", ephemeral=True)
+        schedule_ttl_delete(interaction, delay=30.0)
+        return
+
+    expire_ts = int(time.time()) + int(email_service.settings.email_otp_ttl_seconds)
+    embed = discord.Embed(
+        title="📬 Verification Code Sent!",
+        description=(
+            f"A 6-digit one-time verification code has been dispatched to:\n"
+            f"👉 `{mask_email(email)}`\n\n"
+            "**Next Steps:**\n"
+            "1️⃣ Check your student email inbox *(or Spam/Junk folder)*.\n"
+            "2️⃣ Click **Enter Verification Code** below or type `/otp <code>`.\n\n"
+            f"⏱️ **Code expires:** <t:{expire_ts}:R> *(at <t:{expire_ts}:t>)*"
+        ),
+        color=discord.Color.blue(),
+    )
+    embed.set_footer(text="TARVeri Email Security • AES-256 Encrypted at Rest")
+    view = OtpVerificationPromptView(service, email_service)
+    await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+    schedule_ttl_delete(interaction, delay=float(email_service.settings.email_otp_ttl_seconds))
+
+
+async def start_email_otp_flow(
+    interaction: discord.Interaction,
+    service: VerificationService,
+    email_service: EmailService,
+    student_id: str,
+    email: str,
+    raw_expiry: str | None,
+) -> None:
+    """
+    Single OTP entrypoint for `/verify`, `VerificationModal` and the gateway `StudentVerificationModal`:
+    pre-flight (rate limit, ID/email checks, guild blacklist), alumni gate, then OTP dispatch.
+    The interaction must already be deferred.
+    """
+    is_valid, preflight_err = await service.validate_preflight_for_otp(
+        user_id=interaction.user.id,
+        raw_student_id=student_id,
+        raw_email=email,
+        guild=interaction.guild,
+    )
+    if not is_valid:
+        await interaction.followup.send(preflight_err or "❌ Pre-flight check failed.", ephemeral=True)
+        schedule_ttl_delete(interaction, delay=30.0)
+        return
+
+    info = parse_student_id(student_id)
+    iso_expiry = (
+        parse_card_expiry_date(raw_expiry) if raw_expiry else estimate_student_card_expiry(student_id, info.level_code)
+    )
+    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
+
+    # Graduated cohort: offer the Alumni Confirmation Gate before spending an OTP email
+    if iso_expiry and iso_expiry < today_iso:
+        confirm_embed = build_alumni_email_confirm_embed(student_id=student_id, email=email, iso_expiry=iso_expiry)
+        confirm_view = AlumniEmailConfirmationView(
+            service=service,
+            email_service=email_service,
+            student_id=student_id,
+            email=email,
+            raw_expiry=raw_expiry,
+            iso_expiry=iso_expiry,
+        )
+        await interaction.followup.send(embed=confirm_embed, view=confirm_view, ephemeral=True)
+        schedule_ttl_delete(interaction, delay=180.0)
+        return
+
+    await dispatch_otp_prompt(interaction, service, email_service, student_id, email, raw_expiry)

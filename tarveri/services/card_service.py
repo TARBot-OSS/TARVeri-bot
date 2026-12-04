@@ -146,6 +146,27 @@ class CardService:
         self.db = db
         self.admin_role_name = admin_role_name
 
+    def _holds_admin_role(self, guild: discord.Guild, member: discord.Member) -> bool:
+        """True when the member holds the guild's captured admin role, or (by name) one that grants admin.
+
+        Mirrors `is_admin_or_has_role`: a role named like the admin role is only trusted when it carries
+        Administrator / Manage Server, since anyone with Manage Roles can create one.
+        """
+        roles = getattr(member, "roles", None) or []
+        ids = getattr(self.db, "admin_role_ids", None)
+        captured_id = ids.get(getattr(guild, "id", None), 0) if isinstance(ids, dict) else None
+        if not isinstance(captured_id, int):
+            # Legacy DB without the ID cache (e.g. mock DBs): name match as before
+            return any(getattr(r, "name", "") == self.admin_role_name for r in roles)
+        if captured_id > 0 and any(getattr(r, "id", None) == captured_id for r in roles):
+            return True
+        wanted = (self.admin_role_name or "").lower()
+        for r in roles:
+            perms = getattr(r, "permissions", None)
+            if getattr(r, "name", "").lower() == wanted and perms and (perms.administrator or perms.manage_guild):
+                return True
+        return False
+
     async def get_user_card_data(self, guild: discord.Guild, member: discord.Member | discord.User) -> dict[str, Any]:
         """Gathers verified student / guest record and badges for card generation."""
         user_id = member.id
@@ -211,9 +232,7 @@ class CardService:
 
         # Admin / Staff badge
         if isinstance(member, discord.Member):
-            if member.guild_permissions.administrator or any(
-                getattr(r, "name", "") == self.admin_role_name for r in member.roles
-            ):
+            if member.guild_permissions.administrator or self._holds_admin_role(guild, member):
                 badges.append("★ STAFF")
 
             # Server Booster badge

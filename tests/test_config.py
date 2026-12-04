@@ -1,6 +1,7 @@
 import pytest
 
 from tarveri.config import (
+    hash_email,
     hash_student_id,
     is_valid_student_email,
     mask_student_id,
@@ -355,3 +356,18 @@ def test_role_resolvers_prefer_aliases_over_programme_code_heuristics():
     assert resolve_campus_role("KA") == "Pahang Branch"
     assert resolve_study_level_role("WMR") == "Degree"
     assert resolve_study_level_role("PKD") == "Diploma"
+
+
+def test_student_email_rejects_plus_subaddress():
+    # Google Workspace delivers `name+tag@` to `name@`: an alias would evade duplicate and EMAIL blacklist checks
+    assert is_valid_student_email("name-wm24@student.tarc.edu.my") is True
+    assert is_valid_student_email("name-wm24+alt@student.tarc.edu.my") is False
+    assert is_valid_student_email("+@student.tarc.edu.my") is False
+
+
+def test_hash_email_canonicalizes_plus_subaddress():
+    secret = "s3cret"
+    base = hash_email("name-wm24@student.tarc.edu.my", secret)
+    assert hash_email("name-wm24+alt@student.tarc.edu.my", secret) == base
+    assert hash_email("  Name-WM24+a+b@Student.TARC.edu.my ", secret) == base
+    assert hash_email("other-wm24@student.tarc.edu.my", secret) != base
