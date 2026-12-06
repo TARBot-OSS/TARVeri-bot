@@ -257,21 +257,19 @@ class DashboardEmbedsMixin:
         )
         return embed
 
-    async def build_tickets_embed(self, guild: discord.Guild | None, status_filter: str | None = None) -> discord.Embed:
+    async def build_tickets_embed(self, guild: discord.Guild | None) -> discord.Embed:
         if not guild:
             return discord.Embed(
                 title="🎟️ Guest Review Tickets", description="Must be run in a server.", color=discord.Color.red()
             )
 
-        tickets = await self.cog.db.list_guest_tickets(guild.id, status=status_filter, limit=6)
+        tickets = await self.cog.db.list_guest_tickets(guild.id, limit=6)
         embed = discord.Embed(
             title=f"🎟️ Recent Guest Review Tickets — {guild.name}",
             color=discord.Color.dark_teal(),
         )
         if not tickets:
-            embed.description = (
-                f"No guest review tickets found{' with status ' + status_filter if status_filter else ''}."
-            )
+            embed.description = "No guest review tickets found."
             return embed
 
         embed.description = f"Showing **{len(tickets)}** recent ticket(s):"

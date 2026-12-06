@@ -10,13 +10,10 @@ import asyncio
 import logging
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from tarveri.config import Settings
 from tarveri.database import Database
-
-if TYPE_CHECKING:
-    import discord
 
 logger = logging.getLogger("tarveri")
 
@@ -69,11 +66,9 @@ class StorageGuardService:
         self,
         db: Database,
         settings: Settings,
-        bot: discord.Client | None = None,
     ) -> None:
         self.db = db
         self.settings = settings
-        self.bot = bot
         self.max_storage_mb = max(1, settings.max_storage_mb)
         self.interval_hours = max(1, settings.storage_check_interval_hours)
         self._task: asyncio.Task[None] | None = None

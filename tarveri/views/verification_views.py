@@ -216,7 +216,6 @@ class AlumniEmailConfirmationView(discord.ui.View):
 def build_expiry_anomaly_embed(
     raw_input: str,
     parsed_iso: str,
-    student_id: str,
     anomaly_reason: str,
 ) -> discord.Embed:
     """Builds a helpful confirmation embed when an entered expiry date exceeds the anomaly threshold."""
@@ -265,18 +264,14 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
         service: VerificationService,
         db: Database,
         student_id: str,
-        raw_expiry_input: str,
         parsed_iso_date: str,
-        anomaly_reason: str,
         timeout: float = 180.0,
     ):
         super().__init__(timeout=timeout)
         self.service = service
         self.db = db
         self.student_id = student_id
-        self.raw_expiry_input = raw_expiry_input
         self.parsed_iso_date = parsed_iso_date
-        self.anomaly_reason = anomaly_reason
 
     @discord.ui.button(
         label="Confirm This Date",
@@ -381,16 +376,13 @@ class ReEnterExpiryModal(discord.ui.Modal, title="✏️ Re-enter Card Expiry Da
             embed = build_expiry_anomaly_embed(
                 raw_input=raw_val,
                 parsed_iso=new_iso,
-                student_id=self.student_id,
                 anomaly_reason=anomaly_reason or "",
             )
             view = ExpiryAnomalyConfirmView(
                 service=self.service,
                 db=self.db,
                 student_id=self.student_id,
-                raw_expiry_input=raw_val,
                 parsed_iso_date=new_iso,
-                anomaly_reason=anomaly_reason or "",
             )
             await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             schedule_ttl_delete(interaction, delay=180.0)
@@ -417,19 +409,15 @@ class ExtendExpiryAnomalyConfirmView(discord.ui.View):
         self,
         db: Database,
         service: VerificationService,
-        raw_expiry_input: str,
         parsed_iso_date: str,
         note: str,
-        anomaly_reason: str,
         timeout: float = 180.0,
     ):
         super().__init__(timeout=timeout)
         self.db = db
         self.service = service
-        self.raw_expiry_input = raw_expiry_input
         self.parsed_iso_date = parsed_iso_date
         self.note = note
-        self.anomaly_reason = anomaly_reason
 
     @discord.ui.button(
         label="Confirm This Date",
@@ -522,16 +510,13 @@ class FurtherStudyTransitionModal(discord.ui.Modal, title="TARUMT Level Progress
                 embed = build_expiry_anomaly_embed(
                     raw_input=raw_expiry,
                     parsed_iso=iso_expiry,
-                    student_id=student_id_val,
                     anomaly_reason=anomaly_reason or "",
                 )
                 view = ExpiryAnomalyConfirmView(
                     service=self.service,
                     db=self.service.db,
                     student_id=student_id_val,
-                    raw_expiry_input=raw_expiry,
                     parsed_iso_date=iso_expiry,
-                    anomaly_reason=anomaly_reason or "",
                 )
                 await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                 schedule_ttl_delete(interaction, delay=180.0)
@@ -591,16 +576,13 @@ class ExtendExpiryModal(discord.ui.Modal, title="Extend Student Card Validity"):
             embed = build_expiry_anomaly_embed(
                 raw_input=raw_val,
                 parsed_iso=iso_date,
-                student_id="",
                 anomaly_reason=anomaly_reason or "",
             )
             view = ExtendExpiryAnomalyConfirmView(
                 db=self.db,
                 service=self.service,
-                raw_expiry_input=raw_val,
                 parsed_iso_date=iso_date,
                 note=self.note.value.strip() if self.note.value else "",
-                anomaly_reason=anomaly_reason or "",
             )
             await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             schedule_ttl_delete(interaction, delay=180.0)
@@ -647,10 +629,9 @@ class StudentDropoutConfirmModal(discord.ui.Modal, title="⚠️ Confirm Studies
         style=discord.TextStyle.paragraph,
     )
 
-    def __init__(self, service: VerificationService, db: Database):
+    def __init__(self, service: VerificationService):
         super().__init__()
         self.service = service
-        self.db = db
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -754,7 +735,7 @@ class StudentLifecycleResolutionView(discord.ui.View):
         row=1,
     )
     async def on_dropout(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service, self.db))
+        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service))
 
 
 class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verification"):
@@ -827,16 +808,13 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
                 embed = build_expiry_anomaly_embed(
                     raw_input=raw_expiry,
                     parsed_iso=iso_expiry,
-                    student_id=student_id_val,
                     anomaly_reason=anomaly_reason or "",
                 )
                 view = ExpiryAnomalyConfirmView(
                     service=self.service,
                     db=getattr(self.service, "db", None),
                     student_id=student_id_val,
-                    raw_expiry_input=raw_expiry,
                     parsed_iso_date=iso_expiry,
-                    anomaly_reason=anomaly_reason or "",
                 )
                 await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                 schedule_ttl_delete(interaction, delay=180.0)

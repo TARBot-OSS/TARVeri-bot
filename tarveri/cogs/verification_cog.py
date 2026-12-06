@@ -138,16 +138,13 @@ class VerificationCog(commands.Cog, name="Verification"):
                     embed = build_expiry_anomaly_embed(
                         raw_input=raw_expiry,
                         parsed_iso=iso_expiry,
-                        student_id=raw_student_id,
                         anomaly_reason=anomaly_reason or "",
                     )
                     view = ExpiryAnomalyConfirmView(
                         service=self.service,
                         db=self.db,
                         student_id=raw_student_id,
-                        raw_expiry_input=raw_expiry,
                         parsed_iso_date=iso_expiry,
-                        anomaly_reason=anomaly_reason or "",
                     )
                     await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                     schedule_ttl_delete(interaction, delay=180.0)
@@ -394,7 +391,7 @@ class VerificationCog(commands.Cog, name="Verification"):
             schedule_ttl_delete(interaction, delay=30.0)
             return
 
-        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service, self.db))
+        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service))
 
     def invalidate_guild_cache(self, guild_id: int | None = None) -> None:
         """Clears cached channel settings for a guild or all guilds."""

@@ -19,7 +19,6 @@ from tarveri.cogs.admin.users_mixin import AdminUserCommands
 from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.guest_service import GuestService
-from tarveri.services.log_service import LogRotationService
 from tarveri.services.update_checker import UpdateCheckerService
 from tarveri.services.uptime_service import UptimeService
 from tarveri.services.verification_service import VerificationService
@@ -52,7 +51,6 @@ class AdminCog(
         rate_limiter: RateLimiter,
         admin_role_name: str,
         update_checker: UpdateCheckerService | None = None,
-        log_rotator: LogRotationService | None = None,
         guest_service: GuestService | None = None,
         uptime_service: UptimeService | None = None,
         dead_letter_service: Any = None,
@@ -63,7 +61,6 @@ class AdminCog(
         self.rate_limiter = rate_limiter
         self.admin_role_name = admin_role_name
         self.update_checker = update_checker
-        self.log_rotator = log_rotator
         self.guest_service = guest_service
         self.uptime_service = uptime_service
         self.dead_letter_service = dead_letter_service

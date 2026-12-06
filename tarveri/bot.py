@@ -133,16 +133,10 @@ class TARVeriBot(commands.Bot):
             else None
         )
         self.storage_guard = (
-            StorageGuardService(
-                db=self.db,
-                settings=settings,
-                bot=self,
-            )
-            if settings.enable_storage_guard
-            else None
+            StorageGuardService(db=self.db, settings=settings) if settings.enable_storage_guard else None
         )
         self.random_tag_service = RandomTagService(bot=self, db=self.db)
-        self.uptime_service = UptimeService(bot=self, db=self.db)
+        self.uptime_service = UptimeService(db=self.db)
         self.dead_letter_service = (
             DeadLetterQueueService(
                 bot=self,
@@ -202,7 +196,6 @@ class TARVeriBot(commands.Bot):
                 rate_limiter=self.rate_limiter,
                 admin_role_name=self.settings.admin_role_name,
                 update_checker=self.update_checker,
-                log_rotator=self.log_rotator,
                 guest_service=self.guest_service,
                 uptime_service=self.uptime_service,
                 dead_letter_service=self.dead_letter_service,

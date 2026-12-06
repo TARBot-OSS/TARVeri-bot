@@ -281,9 +281,7 @@ async def test_admin_logs_command(tmp_path):
     db = Database(str(tmp_path / "admin_logs.db"))
     await db.connect()
     service = VerificationService(bot, db, "sec", RateLimiter(5, 60))
-    rotator = LogRotationService(logs_dir=bot.settings.logs_dir, older_than_days=10)
-
-    cog = AdminCog(bot, db, service, RateLimiter(5, 60), "TARVeri Admin", log_rotator=rotator)
+    cog = AdminCog(bot, db, service, RateLimiter(5, 60), "TARVeri Admin")
 
     interaction = MagicMock(spec=discord.Interaction)
     interaction.user = MagicMock(spec=discord.Member)

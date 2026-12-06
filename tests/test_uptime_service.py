@@ -52,8 +52,7 @@ async def test_uptime_service_heartbeat_and_startup_clean_restart(db):
         clean_shutdown_at=past_shutdown,
     )
 
-    mock_bot = MagicMock()
-    service = UptimeService(bot=mock_bot, db=db, heartbeat_interval_seconds=5)
+    service = UptimeService(db=db, heartbeat_interval_seconds=5)
 
     await service.start()
     assert service.is_running is True
@@ -88,8 +87,7 @@ async def test_uptime_service_unexpected_downtime_detection(db):
         clean_shutdown_at=None,
     )
 
-    mock_bot = MagicMock()
-    service = UptimeService(bot=mock_bot, db=db, heartbeat_interval_seconds=5)
+    service = UptimeService(db=db, heartbeat_interval_seconds=5)
 
     await service.start()
 
@@ -104,9 +102,7 @@ async def test_uptime_service_unexpected_downtime_detection(db):
 
 async def test_uptime_service_sla_metrics_calculation(db):
 
-    mock_bot = MagicMock()
-    mock_bot.latency = 0.042
-    service = UptimeService(bot=mock_bot, db=db)
+    service = UptimeService(db=db)
     await service.start()
 
     # 1. Record gateway outage
@@ -146,7 +142,7 @@ async def test_admin_dashboard_uptime_embed_rendering(db):
     mock_bot.latency = 0.035
     mock_bot.guilds = []
 
-    service = UptimeService(bot=mock_bot, db=db)
+    service = UptimeService(db=db)
     await service.start()
     mock_bot.uptime_service = service
 
@@ -193,7 +189,7 @@ async def test_admin_uptime_slash_command(db):
     mock_bot.latency = 0.020
     mock_bot.guilds = []
 
-    service = UptimeService(bot=mock_bot, db=db)
+    service = UptimeService(db=db)
     await service.start()
 
     cog = AdminCog(
@@ -244,7 +240,7 @@ async def test_uptime_service_total_and_longest_records(db):
     )
 
     mock_bot = MagicMock()
-    service = UptimeService(bot=mock_bot, db=db)
+    service = UptimeService(db=db)
     await service.start()
 
     metrics = await service.get_sla_metrics()

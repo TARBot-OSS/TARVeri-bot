@@ -597,9 +597,7 @@ async def test_expiry_anomaly_auto_calculate_and_reenter_flow(db):
         service=service,
         db=db,
         student_id="24WMD09867",
-        raw_expiry_input="06/07",
         parsed_iso_date="2007-06-30",
-        anomaly_reason="Year is in past",
     )
     interaction1 = MagicMock(spec=discord.Interaction)
     interaction1.user = member1
@@ -616,9 +614,7 @@ async def test_expiry_anomaly_auto_calculate_and_reenter_flow(db):
         service=service,
         db=db,
         student_id="24WMD09868",
-        raw_expiry_input="06/07",
         parsed_iso_date="2007-06-30",
-        anomaly_reason="Year is in past",
     )
     interaction2 = MagicMock(spec=discord.Interaction)
     interaction2.response.send_modal = AsyncMock()
@@ -718,7 +714,7 @@ async def test_student_dropout_confirm_modal_validation(db):
     user_id = 998800
     await db.record_verification(user_id, "hash_drop", "M", campus_code="W", level_code="R")
 
-    modal = StudentDropoutConfirmModal(service, db)
+    modal = StudentDropoutConfirmModal(service)
 
     # 1. Invalid confirmation phrase should be rejected
     modal.confirmation._value = "I am quitting"

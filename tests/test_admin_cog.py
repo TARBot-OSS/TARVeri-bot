@@ -1034,7 +1034,7 @@ async def test_user_info_and_lookup_modal(db):
     # Test UserLookupModal
     from tarveri.cogs.admin_dashboard import UserLookupModal
 
-    modal = UserLookupModal(cog=cog, dashboard_view=dashboard_view)
+    modal = UserLookupModal(dashboard_view=dashboard_view)
     modal.user_input._value = str(test_user_id)
 
     modal_inter = make_interaction(guild, admin_user)

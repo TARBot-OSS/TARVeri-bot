@@ -165,7 +165,7 @@ class DashboardActionsMixin:
         await self.update_message(interaction, embed=embed)
 
     async def _on_user_lookup_clicked(self, interaction: discord.Interaction) -> None:
-        modal = UserLookupModal(self.cog, self)
+        modal = UserLookupModal(self)
         await interaction.response.send_modal(modal)
 
     async def _on_name_search_clicked(self, interaction: discord.Interaction) -> None:
@@ -244,18 +244,18 @@ class DashboardActionsMixin:
         )
 
     async def _on_unverify_clicked(self, interaction: discord.Interaction) -> None:
-        modal = UnverifyModal(self.cog, self)
+        modal = UnverifyModal(self.cog)
         await interaction.response.send_modal(modal)
 
     async def _on_alumni_revoke_clicked(self, interaction: discord.Interaction) -> None:
-        modal = AlumniRevokeModal(self.cog, self)
+        modal = AlumniRevokeModal(self.cog)
         await interaction.response.send_modal(modal)
 
     async def _on_runtime_settings_clicked(self, interaction: discord.Interaction) -> None:
         if not self.cog._check_hoster(interaction):
             await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
             return
-        await interaction.response.send_modal(RuntimeSettingsModal(self.cog, self))
+        await interaction.response.send_modal(RuntimeSettingsModal(self.cog))
 
     async def _on_set_guest_role_clicked(self, interaction: discord.Interaction) -> None:
         modal = GuestRoleModal(self.cog, self)
