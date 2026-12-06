@@ -773,6 +773,8 @@ class StudentLifecycleResolutionView(discord.ui.View):
 
 
 class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verification"):
+    _result_ttl = True  # auto-delete the final result message
+
     student_id = discord.ui.TextInput(
         label="Student ID",
         placeholder="e.g. 24WMD09867",
@@ -845,7 +847,7 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
                 )
                 view = ExpiryAnomalyConfirmView(
                     service=self.service,
-                    db=self.service.db,
+                    db=getattr(self.service, "db", None),
                     student_id=student_id_val,
                     raw_expiry_input=raw_expiry,
                     parsed_iso_date=iso_expiry,
@@ -911,7 +913,8 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
             await interaction.followup.send(response_text, view=view, ephemeral=True)
         else:
             await interaction.followup.send(response_text, ephemeral=True)
-        schedule_ttl_delete(interaction, delay=120.0 if view else 60.0)
+        if self._result_ttl:
+            schedule_ttl_delete(interaction, delay=120.0 if view else 60.0)
 
 
 class StudentOtpModal(discord.ui.Modal, title="🔢 Enter Verification Code"):

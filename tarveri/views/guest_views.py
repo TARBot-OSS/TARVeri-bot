@@ -14,14 +14,10 @@ from typing import Any
 
 import discord
 
-from tarveri.config import (
-    get_configured_tz,
-    is_expiry_date_anomalous,
-    parse_card_expiry_date,
-)
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
 from tarveri.utils import format_ticket_seq, schedule_ttl_delete
+from tarveri.views.verification_views import VerificationModal
 
 logger = logging.getLogger("tarveri")
 
@@ -150,28 +146,10 @@ def is_admin_or_has_role(interaction: discord.Interaction, admin_role_name: str)
     return any(getattr(r, "name", "").lower() == wanted and _role_grants_admin(r) for r in user_roles)
 
 
-class StudentVerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verification"):
-    student_id = discord.ui.TextInput(
-        label="Student ID",
-        placeholder="e.g. 23WMD09867 or 22PMR12345",
-        min_length=7,
-        max_length=20,
-        required=True,
-    )
-    student_email = discord.ui.TextInput(
-        label="Student Email (@student.tarc.edu.my)",
-        placeholder="e.g. name-wm24@student.tarc.edu.my (Optional)",
-        min_length=5,
-        max_length=100,
-        required=False,
-    )
-    card_expiry = discord.ui.TextInput(
-        label="Student Card Expiry Date (MM/YY)",
-        placeholder="e.g. 10/26 (Optional)",
-        min_length=4,
-        max_length=12,
-        required=False,
-    )
+class StudentVerificationModal(VerificationModal):
+    """Gateway-panel variant of `VerificationModal`; its result message is not auto-deleted."""
+
+    _result_ttl = False
 
     def __init__(
         self,
@@ -179,136 +157,10 @@ class StudentVerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Veri
         email_service: Any = None,
         require_email: bool = False,
     ) -> None:
-        super().__init__()
+        super().__init__(verification_service, email_service, require_email)
         self.verification_service = verification_service
-        self.email_service = email_service or getattr(verification_service, "email_service", None)
-        self.require_email = require_email
         current_yy = str(datetime.now().year)[-2:]
         self.student_id.placeholder = f"e.g. {current_yy}WMD09867 or {int(current_yy) - 1:02d}PMR12345"
-        self.card_expiry.placeholder = f"e.g. 10/{(int(current_yy) + 2) % 100:02d} (Optional)"
-
-        is_global_email_active = bool(self.email_service and getattr(self.email_service, "is_enabled", False) is True)
-        if is_global_email_active and self.require_email:
-            self.student_email.required = True
-            self.student_email.placeholder = f"e.g. name-wm{current_yy}@student.tarc.edu.my (Required)"
-        else:
-            self.student_email.required = False
-            self.student_email.placeholder = f"e.g. name-wm{current_yy}@student.tarc.edu.my (Optional)"
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        raw_expiry = self.card_expiry.value.strip() if self.card_expiry.value else None
-        student_id_val = self.student_id.value.strip()
-        student_email_val = self.student_email.value.strip() if self.student_email.value else None
-
-        if raw_expiry:
-            iso_expiry = parse_card_expiry_date(raw_expiry)
-            if not iso_expiry:
-                current_yy = str(datetime.now().year)[-2:]
-                await interaction.followup.send(
-                    f"❌ Invalid student card expiry date format. Please use `MM/YY` (e.g. `10/{(int(current_yy) + 2) % 100:02d}`) "
-                    f"or `DD/MM/YYYY` (e.g. `31/10/{datetime.now().year + 2}`), or leave it blank to auto-calculate.",
-                    ephemeral=True,
-                )
-                schedule_ttl_delete(interaction, delay=30.0)
-                return
-
-            is_anomalous, anomaly_reason = is_expiry_date_anomalous(iso_expiry, student_id=student_id_val)
-            if is_anomalous:
-                from tarveri.cogs.verification_cog import (
-                    ExpiryAnomalyConfirmView,
-                    build_expiry_anomaly_embed,
-                )
-
-                db = getattr(self.verification_service, "db", None)
-                embed = build_expiry_anomaly_embed(
-                    raw_input=raw_expiry,
-                    parsed_iso=iso_expiry,
-                    student_id=student_id_val,
-                    anomaly_reason=anomaly_reason or "",
-                )
-                view = ExpiryAnomalyConfirmView(
-                    service=self.verification_service,
-                    db=db,
-                    student_id=student_id_val,
-                    raw_expiry_input=raw_expiry,
-                    parsed_iso_date=iso_expiry,
-                    anomaly_reason=anomaly_reason or "",
-                )
-                await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-                schedule_ttl_delete(interaction, delay=180.0)
-                return
-
-        # Check if email is required (per-guild policy or modal param)
-        guild_id = interaction.guild.id if interaction.guild else None
-        db = getattr(self.verification_service, "db", None)
-        guild_email_required = self.require_email
-        if not guild_email_required and guild_id and db:
-            guild_email_required = await db.is_guild_email_verification_enabled(guild_id)
-
-        is_email_active = bool(self.email_service and getattr(self.email_service, "is_enabled", False) is True)
-        restrict_smtp = bool(
-            self.email_service and getattr(self.email_service.settings, "email_restrict_smtp_usage", True) is True
-        )
-
-        # 1. If email is mandated for this guild, ensure student provided an email
-        if is_email_active and guild_email_required and not student_email_val:
-            await interaction.followup.send(
-                "❌ Institutional student email is required for verification in this server. Please enter your official TARUMT email (e.g. `@student.tarc.edu.my`).",
-                ephemeral=True,
-            )
-            schedule_ttl_delete(interaction, delay=30.0)
-            return
-
-        # 2. Trigger OTP flow if:
-        #    - guild explicitly opted-in (guild_email_required), OR
-        #    - SMTP usage is NOT restricted (restrict_smtp is False) and student provided an email
-        should_send_otp = is_email_active and student_email_val and (guild_email_required or not restrict_smtp)
-        if should_send_otp:
-            from tarveri.views.verification_views import start_email_otp_flow
-
-            await start_email_otp_flow(
-                interaction,
-                self.verification_service,
-                self.email_service,
-                student_id_val,
-                student_email_val,
-                raw_expiry,
-            )
-            return
-
-        kwargs = {}
-        if raw_expiry:
-            kwargs["raw_expiry_date"] = raw_expiry
-        if student_email_val:
-            kwargs["raw_email"] = student_email_val
-        resp = await self.verification_service.perform_verification(
-            interaction.user,
-            student_id_val,
-            **kwargs,
-        )
-        view = None
-        db = getattr(self.verification_service, "db", None)
-        if db and isinstance(getattr(interaction.user, "id", None), int):
-            try:
-                details = await db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        from tarveri.cogs.verification_cog import (
-                            StudentLifecycleResolutionView,
-                        )
-
-                        view = StudentLifecycleResolutionView(self.verification_service, db)
-            except Exception as exc:
-                logger.debug("Failed checking card expiration in guest gateway: %s", exc)
-
-        if view:
-            await interaction.followup.send(resp, view=view, ephemeral=True)
-        else:
-            await interaction.followup.send(resp, ephemeral=True)
-        schedule_ttl_delete(interaction, delay=120.0 if view else 60.0)
 
 
 class ReferralEntryModal(discord.ui.Modal, title="🎟️ Enter Student Referral Code"):
