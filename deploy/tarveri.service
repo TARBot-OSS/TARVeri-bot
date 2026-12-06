@@ -25,7 +25,6 @@ StandardError=journal
 # Security Hardening
 NoNewPrivileges=true
 ProtectSystem=full
-ProtectHome=read-only
 PrivateTmp=true
 
 [Install]
