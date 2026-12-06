@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,6 +74,7 @@ class StorageGuardService:
         self.interval_hours = max(1, settings.storage_check_interval_hours)
         self._task: asyncio.Task[None] | None = None
         self._running: bool = False
+        self._last_maintenance: float = float("-inf")
 
     def start(self) -> None:
         """Starts the background storage monitor loop."""
@@ -142,7 +144,7 @@ class StorageGuardService:
         Executes an on-demand storage audit, emits Sentry telemetry on threshold breach,
         and triggers self-healing pruning if necessary.
         """
-        usage = self.get_storage_usage()
+        usage = await asyncio.to_thread(self.get_storage_usage)
         result: dict[str, Any] = {
             "usage": usage,
             "status": "OK",
@@ -205,7 +207,7 @@ class StorageGuardService:
 
     async def _self_heal_storage(self) -> int:
         """Performs emergency storage reclamation."""
-        before = self.get_storage_usage().total_bytes
+        before = (await asyncio.to_thread(self.get_storage_usage)).total_bytes
         logger.info("⚡ Storage guard self-healing initiated: truncating WAL and pruning old records/backups...")
 
         try:
@@ -213,6 +215,12 @@ class StorageGuardService:
             await self.db.prune_audit_logs(older_than_days=30)
         except Exception as e:
             logger.warning(f"Storage guard failed to prune audit logs: {e}", exc_info=True)
+
+        try:
+            # Return freed pages to the filesystem (needs auto_vacuum = INCREMENTAL)
+            await self.db.incremental_vacuum(pages=200)
+        except Exception as e:
+            logger.warning(f"Storage guard failed to run incremental vacuum: {e}", exc_info=True)
 
         try:
             # 2. Checkpoint and truncate the SQLite WAL so the -wal file shrinks on disk
@@ -228,10 +236,19 @@ class StorageGuardService:
         except Exception as e:
             logger.warning(f"Storage guard failed to prune backups: {e}", exc_info=True)
 
-        after = self.get_storage_usage().total_bytes
+        after = (await asyncio.to_thread(self.get_storage_usage)).total_bytes
         reclaimed = max(0, before - after)
         logger.info(f"Storage guard self-healing finished. Reclaimed {round(reclaimed / (1024 * 1024), 2)}MB.")
         return reclaimed
+
+    async def _daily_maintenance(self) -> None:
+        """Keeps audit_log bounded and reclaims free pages even while usage is below the warning threshold."""
+        self._last_maintenance = time.monotonic()
+        try:
+            await self.db.prune_audit_logs(older_than_days=self.settings.audit_log_retention_days)
+            await self.db.incremental_vacuum(pages=200)
+        except Exception as e:
+            logger.warning(f"Storage guard daily maintenance failed: {e}", exc_info=True)
 
     async def _guard_loop(self) -> None:
         await asyncio.sleep(15)  # Initial warmup delay
@@ -242,6 +259,9 @@ class StorageGuardService:
                 break
             except Exception as e:
                 logger.error(f"Error during storage guard check: {e}", exc_info=True)
+
+            if time.monotonic() - self._last_maintenance >= 86400:
+                await self._daily_maintenance()
 
             try:
                 await asyncio.sleep(self.interval_hours * 3600)

@@ -11,6 +11,7 @@ TARVeri is designed with a privacy-first security posture, HMAC-SHA256 blind ind
 4. [Modular Repository & Domain Architecture](#modular-repository--domain-architecture)
 5. [SQLite Concurrency & WAL Checkpoint](#sqlite-concurrency--wal-checkpoint)
 6. [Litestream Continuous Cloud Replication](#litestream-continuous-cloud-replication)
+   - [Deduplicated Backups (BorgBackup)](#deduplicated-backups-borgbackup)
 7. [Storage Guard & Automated Self-Healing](#storage-guard--automated-self-healing)
 8. [Real-Time Telemetry with Sentry](#real-time-telemetry-with-sentry)
 9. [Outage Watchdog & Self-Healing](#outage-watchdog--self-healing)
@@ -139,6 +140,39 @@ dbs:
 - **List Generations**: `litestream generations -config litestream.yml tarveri.db`
 - **Restore from Cloud**: `litestream restore -config litestream.yml -o tarveri.db`
 
+### Deduplicated Backups (BorgBackup)
+
+Litestream gives a ~10 s recovery point but keeps only recent history. `scripts/borg_backup.sh` adds encrypted, deduplicated long-term snapshots (daily/weekly/monthly) so you can go back weeks or months, e.g. after a bad migration or mass revocation that Litestream has already replicated.
+
+How it works:
+1. `sqlite3 tarveri.db "VACUUM INTO ..."` writes a consistent copy (never reads the live WAL directly) into a private temp dir.
+2. `PRAGMA quick_check` must return `ok`, otherwise the run aborts.
+3. `borg create` stores the **uncompressed** snapshot with small chunks (`buzhash,10,16,12,4095`, ~4 KB to match SQLite pages), so unchanged pages deduplicate across days; Borg compresses with `zstd,6` itself.
+4. `borg prune` keeps 14 daily / 8 weekly / 12 monthly archives (`TARVERI_BORG_KEEP_*`), then `borg compact` frees space.
+
+Setup:
+```bash
+# .env: TARVERI_BORG_REPO=/srv/borg/tarveri (or ssh://user@host/./tarveri) and BORG_PASSPHRASE=...
+./scripts/borg_backup.sh --init                    # repokey-blake2 encryption
+borg key export "$TARVERI_BORG_REPO" borg-key.bak  # store key + passphrase offline
+./scripts/borg_backup.sh                           # first snapshot
+
+# Daily at 04:00 (+ up to 15 min jitter), nice/idle I/O priority:
+sudo cp deploy/tarveri-borg-backup.{service,timer} /etc/systemd/system/   # edit User= and paths first
+sudo systemctl daemon-reload && sudo systemctl enable --now tarveri-borg-backup.timer
+```
+
+Restore:
+```bash
+./scripts/borg_backup.sh --list                                        # pick an archive
+sudo systemctl stop tarveri litestream                                 # stop writers first
+borg extract "$TARVERI_BORG_REPO::tarveri-2026-01-31_04-07-12" tarveri.db
+rm -f tarveri.db-wal tarveri.db-shm                                    # drop stale WAL from the old DB
+# Browse without extracting:
+mkdir -p /tmp/borg && borg mount "$TARVERI_BORG_REPO" /tmp/borg && ls /tmp/borg && borg umount /tmp/borg
+```
+`./scripts/borg_backup.sh --check` verifies repository integrity.
+
 ---
 
 ## 7. Storage Guard & Automated Self-Healing
@@ -147,6 +181,7 @@ The `StorageGuardService` monitors SQLite database size, WAL/SHM files, local ba
 
 - **Warning Threshold (80%)**: Emits Sentry warning tags and triggers preventive WAL checkpointing (`PRAGMA wal_checkpoint(TRUNCATE)`).
 - **Critical Threshold (100%)**: Captures high-priority `StorageLimitExceededError` in Sentry, executes emergency self-healing (WAL truncation, audit log pruning >30 days via `prune_audit_logs()`, and backup rotation).
+- **Daily Maintenance**: Once every 24 h, even below the warning threshold, prunes `audit_log` rows older than `TARVERI_AUDIT_LOG_RETENTION_DAYS` (default 90) and runs `PRAGMA incremental_vacuum` to return free pages to disk (new DBs use `auto_vacuum = INCREMENTAL`; existing DBs need one manual `VACUUM` to switch).
 - **Telemetry**: Continuously reports total storage breakdown in megabytes to Sentry metrics.
 
 ---

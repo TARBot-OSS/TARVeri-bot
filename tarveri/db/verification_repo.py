@@ -53,6 +53,7 @@ class VerificationRepoMixin(BaseRepoMixin):
         programme_code: str | None = None,
     ) -> None:
         ts = now_formatted()
+        self.lifecycle_check_cache.pop(discord_user_id, None)
         async with self.transaction() as conn:
             await conn.execute(
                 """INSERT INTO verifications (
@@ -266,6 +267,7 @@ class VerificationRepoMixin(BaseRepoMixin):
 
         params.append(discord_user_id)
         sql = f"UPDATE verifications SET {', '.join(updates)} WHERE discord_user_id = ?"
+        self.lifecycle_check_cache.pop(discord_user_id, None)
         async with self.transaction() as conn:
             cursor = await conn.execute(sql, tuple(params))
             return cursor.rowcount > 0
@@ -315,6 +317,7 @@ class VerificationRepoMixin(BaseRepoMixin):
     ) -> bool:
         """Records a verified student's transition to alumni status."""
         ts = now_formatted()
+        self.lifecycle_check_cache.pop(discord_user_id, None)
         async with self.transaction() as conn:
             cursor = await conn.execute(
                 """UPDATE verifications
@@ -326,6 +329,7 @@ class VerificationRepoMixin(BaseRepoMixin):
 
     async def revoke_alumni_status(self, discord_user_id: int) -> bool:
         """Revokes alumni status from a student in the database."""
+        self.lifecycle_check_cache.pop(discord_user_id, None)
         async with self.transaction() as conn:
             cursor = await conn.execute(
                 """UPDATE verifications
@@ -374,6 +378,7 @@ class VerificationRepoMixin(BaseRepoMixin):
 
     async def delete_verification(self, discord_user_id: int) -> bool:
         """Unlinks a Discord account from its student ID. Returns True if record existed."""
+        self.lifecycle_check_cache.pop(discord_user_id, None)
         async with self.transaction() as conn:
             cursor = await conn.execute("DELETE FROM verifications WHERE discord_user_id = ?", (discord_user_id,))
             return cursor.rowcount > 0

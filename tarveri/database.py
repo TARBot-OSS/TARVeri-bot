@@ -113,7 +113,7 @@ def rotate_daily_backups(
             base_name = os.path.basename(db_path)
             gz_path = os.path.join(archives_dir, f"{base_name}.gz")
             try:
-                with open(db_path, "rb") as f_in, gzip.open(gz_path, "wb", compresslevel=9) as f_out:
+                with open(db_path, "rb") as f_in, gzip.open(gz_path, "wb", compresslevel=6) as f_out:
                     shutil.copyfileobj(f_in, f_out)
                 os.remove(db_path)
                 compressed_paths.append(gz_path)
@@ -676,8 +676,9 @@ class Database(
     Uses SQLite WAL mode for non-blocking concurrent reads during verification writes.
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, mmap_size_mb: int = 16):
         self.path = path
+        self.mmap_size_mb = mmap_size_mb
         self._conn: aiosqlite.Connection | None = None
         self._audit_buffer: list[tuple[Any, ...]] = []
         self._audit_flush_task: asyncio.Task[None] | None = None
@@ -688,6 +689,10 @@ class Database(
         self.runtime_settings: dict[str, float | int] = default_runtime_values()
         # guild_id -> trusted admin role ID (0 = none). Read by the synchronous admin check.
         self.admin_role_ids: dict[int, int] = {}
+        # guild_id -> (welcome_channel_id, help_channel_id); dropped on every guild_settings write.
+        self._guild_channels_cache: dict[int, tuple[int | None, int | None]] = {}
+        # user_id -> monotonic time a lifecycle check found nothing to prompt; dropped on verification writes.
+        self.lifecycle_check_cache: dict[int, float] = {}
 
     @property
     def is_connected(self) -> bool:
@@ -698,7 +703,10 @@ class Database(
         if self._conn:
             return
 
+        self._guild_channels_cache.clear()
         self._conn = await aiosqlite.connect(self.path, timeout=60.0)
+        # Only takes effect on a new DB file (existing ones need a manual VACUUM); must precede table creation.
+        await self._conn.execute("PRAGMA auto_vacuum = INCREMENTAL;")
         await self._conn.execute("PRAGMA busy_timeout = 60000;")
         await self._conn.execute("PRAGMA foreign_keys = ON;")
         # WAL mode lets reads (e.g. admin queries on audit_log) proceed without
@@ -707,7 +715,7 @@ class Database(
         await self._conn.execute("PRAGMA synchronous = NORMAL;")
         await self._conn.execute("PRAGMA cache_size = -4000;")  # 4MB in-memory page cache
         await self._conn.execute("PRAGMA temp_store = MEMORY;")  # Keep temp tables & sorts in RAM
-        await self._conn.execute("PRAGMA mmap_size = 67108864;")  # 64MB memory-mapped I/O
+        await self._conn.execute(f"PRAGMA mmap_size = {max(0, self.mmap_size_mb) * 1024 * 1024};")
 
         await self._check_integrity()
         await self._checkpoint_on_startup()
@@ -855,6 +863,12 @@ class Database(
             clean_mode = mode.upper() if mode.upper() in ("PASSIVE", "FULL", "RESTART", "TRUNCATE") else "PASSIVE"
             await self._conn.execute(f"PRAGMA wal_checkpoint({clean_mode});")
 
+    async def incremental_vacuum(self, pages: int = 200) -> None:
+        """Returns up to `pages` free pages to the filesystem (needs auto_vacuum = INCREMENTAL)."""
+        async with self.transaction() as conn:
+            cursor = await conn.execute(f"PRAGMA incremental_vacuum({max(1, int(pages))});")
+            await cursor.fetchall()
+
     async def prune_audit_logs(self, older_than_days: int = 90) -> int:
         """Prunes audit log rows older than the specified number of days."""
         cutoff = (datetime.now(get_configured_tz()) - timedelta(days=older_than_days)).strftime("%Y-%m-%d %H:%M:%S")
@@ -904,11 +918,15 @@ class Database(
 
         # Execute folder-specific rotation
         if subfolder == "daily":
-            rotate_daily_backups(target_dir, max_uncompressed=max_backups, max_archives=max_archives)
+            await asyncio.to_thread(
+                rotate_daily_backups, target_dir, max_uncompressed=max_backups, max_archives=max_archives
+            )
         elif subfolder == "updates":
-            rotate_update_backups(target_dir, max_backups=max_backups)
+            await asyncio.to_thread(rotate_update_backups, target_dir, max_backups=max_backups)
         elif max_backups > 0:
-            rotate_backups(backup_dir=backup_dir, max_backups=max_backups, max_archives=max_archives)
+            await asyncio.to_thread(
+                rotate_backups, backup_dir=backup_dir, max_backups=max_backups, max_archives=max_archives
+            )
 
         return backup_path
 
@@ -1028,6 +1046,7 @@ class Database(
                 restored_guilds += 1
                 details.append({k: v for k, v in data.items() if k != "updated_at"})
 
+        self._guild_channels_cache.clear()
         await self.load_admin_role_ids()
         return {"restored_guilds": restored_guilds, "details": details}
 

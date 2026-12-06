@@ -13,6 +13,7 @@ from tarveri.db.base import BaseRepoMixin
 class GuildSettingsRepoMixin(BaseRepoMixin):
     async def _upsert_guild_setting(self, guild_id: int, column: str, value: Any) -> None:
         """Sets one guild_settings column (internal fixed column names only), creating the row if needed."""
+        self._guild_channels_cache.pop(guild_id, None)
         async with self.transaction() as conn:
             await conn.execute(
                 f"""INSERT INTO guild_settings (guild_id, {column}, updated_at)
@@ -48,6 +49,13 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
             (guild_id,),
         )
         return await cursor.fetchone()
+
+    async def get_guild_channel_ids(self, guild_id: int) -> tuple[int | None, int | None]:
+        """Returns (welcome_channel_id, help_channel_id) from RAM; read from SQLite once per guild per change."""
+        if guild_id not in self._guild_channels_cache:
+            row = await self.get_guild_settings(guild_id)
+            self._guild_channels_cache[guild_id] = (row[0], row[1]) if row else (None, None)
+        return self._guild_channels_cache[guild_id]
 
     async def is_guild_email_verification_enabled(self, guild_id: int | Any) -> bool:
         """Checks if student email OTP verification is mandated for the specified guild (default: False / opt-out)."""
@@ -181,6 +189,7 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
             raise ValueError(f"Invalid channel/setting type: {channel_type}")
 
         ts = now_formatted()
+        self._guild_channels_cache.pop(guild_id, None)
         async with self.transaction() as conn:
             cursor = await conn.execute(
                 f"""UPDATE guild_settings

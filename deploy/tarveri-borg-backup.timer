@@ -1,0 +1,12 @@
+# Enable with: systemctl enable --now tarveri-borg-backup.timer
+
+[Unit]
+Description=Daily TARVeri BorgBackup Snapshot
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -55,6 +55,7 @@ from tarveri.views.verification_views import (
 logger = logging.getLogger("tarveri")
 
 MAX_CONCURRENT_JOIN_HANDLERS = 5
+LIFECYCLE_CHECK_TTL_SECONDS = 6 * 3600
 
 __all__ = [
     "AlumniClaimModal",
@@ -93,7 +94,6 @@ class VerificationCog(commands.Cog, name="Verification"):
         self.email_service = email_service or getattr(bot, "email_service", None)
         self._tip_cooldowns: dict[int, float] = {}
         self._lifecycle_cooldowns: dict[int, float] = {}
-        self._guild_channels_cache: dict[int, tuple[int | None, int | None]] = {}
         self._join_gate = asyncio.Semaphore(MAX_CONCURRENT_JOIN_HANDLERS)
         self._recent_joins: dict[int, deque[float]] = {}
         self._mass_join_alerted_at: dict[int, float] = {}
@@ -394,23 +394,17 @@ class VerificationCog(commands.Cog, name="Verification"):
         await interaction.response.send_modal(StudentDropoutConfirmModal(self.service))
 
     def invalidate_guild_cache(self, guild_id: int | None = None) -> None:
-        """Clears cached channel settings for a guild or all guilds."""
+        """Clears cached channel settings for a guild or all guilds (DB writes already do this)."""
         if guild_id is not None:
-            self._guild_channels_cache.pop(guild_id, None)
+            self.db._guild_channels_cache.pop(guild_id, None)
         else:
-            self._guild_channels_cache.clear()
+            self.db._guild_channels_cache.clear()
 
     async def get_guild_channel_ids(self, guild_id: int) -> tuple[int | None, int | None]:
-        """Fetches (welcome_channel_id, help_channel_id) for a guild with memory caching."""
+        """Fetches (welcome_channel_id, help_channel_id) for a guild from the DB's RAM cache."""
         if not isinstance(guild_id, int):
             return (None, None)
-        if guild_id in self._guild_channels_cache:
-            return self._guild_channels_cache[guild_id]
-
-        row = await self.db.get_guild_settings(guild_id)
-        settings = (row[0], row[1]) if row else (None, None)
-        self._guild_channels_cache[guild_id] = settings
-        return settings
+        return await self.db.get_guild_channel_ids(guild_id)
 
     async def is_help_channel(self, channel: discord.TextChannel) -> bool:
         """Determines if a channel is the designated help channel (per-guild DB, env setting, or keyword)."""
@@ -840,18 +834,21 @@ class VerificationCog(commands.Cog, name="Verification"):
         # In-memory cooldown: 1 day per user session
         if last_time is not None and (now - last_time < 86400.0):
             return
+        # Negative cache: nothing to prompt for this user recently; verification writes drop the entry.
+        checked_at = self.db.lifecycle_check_cache.get(message.author.id)
+        if checked_at is not None and (now - checked_at < LIFECYCLE_CHECK_TTL_SECONDS):
+            return
 
         details = await self.db.get_verification_details(message.author.id)
-        if not details or details.get("is_alumni") == 1:
-            return
-
-        card_expiry = details.get("card_expiry_date")
-        if not card_expiry:
-            return
-
+        card_expiry = details.get("card_expiry_date") if details and details.get("is_alumni") != 1 else None
         now_dt = datetime.now(get_configured_tz())
-        today_iso = now_dt.strftime("%Y-%m-%d")
-        if card_expiry >= today_iso:
+        if not card_expiry or card_expiry >= now_dt.strftime("%Y-%m-%d"):
+            cache = self.db.lifecycle_check_cache
+            cache[message.author.id] = now
+            if len(cache) > 2000:
+                self.db.lifecycle_check_cache = {
+                    uid: t for uid, t in cache.items() if now - t < LIFECYCLE_CHECK_TTL_SECONDS
+                }
             return
 
         # Expired! Record in-memory cooldown

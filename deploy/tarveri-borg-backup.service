@@ -1,0 +1,26 @@
+# Daily deduplicated, encrypted SQLite snapshot via BorgBackup (paired with tarveri-borg-backup.timer).
+# One-time setup: set TARVERI_BORG_REPO and BORG_PASSPHRASE in .env, then run ./scripts/borg_backup.sh --init
+
+[Unit]
+Description=TARVeri BorgBackup Deduplicated Database Snapshot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# For system-wide (/etc/systemd/system): Replace with your server username and path
+# For user mode (~/.config/systemd/user): Omit User= and use %h for home directory
+User=username
+WorkingDirectory=/path/to/TARVeri-bot
+EnvironmentFile=/path/to/TARVeri-bot/.env
+ExecStart=/path/to/TARVeri-bot/scripts/borg_backup.sh
+Nice=10
+IOSchedulingClass=idle
+
+StandardOutput=journal
+StandardError=journal
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true

@@ -474,6 +474,10 @@ class Settings:
     max_storage_mb: int = 500
     enable_storage_guard: bool = True
     storage_check_interval_hours: int = 6
+    chunk_guilds_at_startup: bool = True
+    sqlite_mmap_size_mb: int = 16
+    uptime_heartbeat_interval_seconds: int = 60
+    audit_log_retention_days: int = 90
     mass_revocation_threshold: int = 5
     enable_dead_letter_queue: bool = True
     dlq_retry_interval_seconds: int = 60
@@ -625,6 +629,10 @@ class Settings:
         storage_check_interval_hours = _env_int(
             "TARVERI_STORAGE_CHECK_INTERVAL_HOURS", "STORAGE_CHECK_INTERVAL_HOURS", default=6
         )
+        chunk_guilds_at_startup = _env_bool("TARVERI_CHUNK_GUILDS_AT_STARTUP", default=True)
+        sqlite_mmap_size_mb = _env_int("TARVERI_SQLITE_MMAP_SIZE_MB", default=16)
+        uptime_heartbeat_interval_seconds = _env_int("TARVERI_UPTIME_HEARTBEAT_SECONDS", default=60)
+        audit_log_retention_days = _env_int("TARVERI_AUDIT_LOG_RETENTION_DAYS", default=90)
         mass_revocation_threshold = _env_int(
             "TARVERI_MASS_REVOCATION_THRESHOLD", "MASS_REVOCATION_THRESHOLD", default=5
         )
@@ -705,6 +713,10 @@ class Settings:
             max_storage_mb=max_storage_mb,
             enable_storage_guard=enable_storage_guard,
             storage_check_interval_hours=storage_check_interval_hours,
+            chunk_guilds_at_startup=chunk_guilds_at_startup,
+            sqlite_mmap_size_mb=sqlite_mmap_size_mb,
+            uptime_heartbeat_interval_seconds=uptime_heartbeat_interval_seconds,
+            audit_log_retention_days=audit_log_retention_days,
             mass_revocation_threshold=mass_revocation_threshold,
             enable_dead_letter_queue=enable_dead_letter_queue,
             dlq_retry_interval_seconds=dlq_retry_interval_seconds,
