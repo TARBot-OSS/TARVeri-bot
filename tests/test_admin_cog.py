@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import discord
+from conftest import make_interaction, make_role
 from discord import app_commands
 
 from tarveri.cogs.admin_cog import AdminCog, MassRevocationApprovalView, is_admin_or_has_role
@@ -95,11 +96,7 @@ async def test_set_channel_and_set_role(db):
     channel.name = "welcome"
     channel.mention = "<#98765>"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Set welcome channel
     await cog.set_channel.callback(cog, interaction, channel_type="welcome", channel=channel)
@@ -183,11 +180,7 @@ async def test_sync_commands_slash(db):
     admin_user.guild_permissions.administrator = True
     admin_user.__str__.return_value = "Admin#0001"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Clean duplicates sync (global)
     await cog.sync_commands.callback(cog, interaction, clean_duplicates=True, guild_only=False)
@@ -270,11 +263,7 @@ async def test_admin_unverify_lifecycle(db):
     target_user.mention = "<@777111>"
     target_user.__str__.return_value = "Student#7771"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Unverify on non-verified user
     await cog.unverify.callback(cog, interaction, user=target_user)
@@ -284,9 +273,7 @@ async def test_admin_unverify_lifecycle(db):
     # 2. Record verification then unverify
     await db.record_verification(target_user.id, "hash777", "M")
     member = MagicMock(spec=discord.Member)
-    faculty_role = MagicMock(spec=discord.Role)
-    faculty_role.name = "FOCS"
-    faculty_role.position = 5
+    faculty_role = make_role("FOCS", 5)
     member.roles = [faculty_role]
     member.remove_roles = AsyncMock()
 
@@ -321,11 +308,7 @@ async def test_admin_stats_and_audit(db):
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Stats with 0 records
     await cog.stats.callback(cog, interaction)
@@ -398,11 +381,7 @@ async def test_admin_diagnose_command(db):
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     await cog.diagnose.callback(cog, interaction)
 
@@ -433,11 +412,7 @@ async def test_admin_backup_command_actions(tmp_path, db):
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Action: create backup
     await cog.backup.callback(cog, interaction, action="create")
@@ -488,11 +463,7 @@ async def test_admin_dashboard_launcher_and_components(tmp_path, db):
     admin_user.id = 998811
     admin_user.guild_permissions.administrator = True
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. Test /admin dashboard launcher
     await cog.dashboard.callback(cog, interaction)
@@ -533,11 +504,7 @@ async def test_admin_backfill_roles_command(db):
     admin_user.guild_permissions.administrator = True
     admin_user.__str__.return_value = "Admin#0001"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     campus_choice = app_commands.Choice(name="Penang Branch", value="P")
     level_choice = app_commands.Choice(name="Degree", value="R")
@@ -897,11 +864,7 @@ async def test_mass_revocation_approval_view_interactions(tmp_path):
     service.execute_approved_mass_revocation.assert_not_called()
 
     # 3. Admin clicks Approve -> Executed
-    inter_admin = MagicMock(spec=discord.Interaction)
-    inter_admin.guild = guild
-    inter_admin.user = admin_user
-    inter_admin.response.defer = AsyncMock()
-    inter_admin.followup.send = AsyncMock()
+    inter_admin = make_interaction(guild, admin_user)
     inter_admin.message = MagicMock()
     inter_admin.message.edit = AsyncMock()
 
@@ -923,11 +886,7 @@ async def test_mass_revocation_approval_view_interactions(tmp_path):
         reason="View Test Reject",
     )
 
-    inter_admin_rej = MagicMock(spec=discord.Interaction)
-    inter_admin_rej.guild = guild
-    inter_admin_rej.user = admin_user
-    inter_admin_rej.response.defer = AsyncMock()
-    inter_admin_rej.followup.send = AsyncMock()
+    inter_admin_rej = make_interaction(guild, admin_user)
     inter_admin_rej.message = MagicMock()
     inter_admin_rej.message.edit = AsyncMock()
 
@@ -971,11 +930,7 @@ async def test_admin_mass_revocation_slash(tmp_path):
     )
 
     # 1. List actions
-    inter_list = MagicMock(spec=discord.Interaction)
-    inter_list.guild = guild
-    inter_list.user = admin_user
-    inter_list.response.defer = AsyncMock()
-    inter_list.followup.send = AsyncMock()
+    inter_list = make_interaction(guild, admin_user)
 
     # Configured tz far from the host's local tz: a naive parse would shift the timestamp.
     far_tz = timezone(timedelta(hours=-11))
@@ -990,22 +945,14 @@ async def test_admin_mass_revocation_slash(tmp_path):
     assert f"<t:{expected_ts}:R>" in embed.fields[0].value
 
     # 2. Approve action
-    inter_app = MagicMock(spec=discord.Interaction)
-    inter_app.guild = guild
-    inter_app.user = admin_user
-    inter_app.response.defer = AsyncMock()
-    inter_app.followup.send = AsyncMock()
+    inter_app = make_interaction(guild, admin_user)
 
     await cog.mass_revocation.callback(cog, inter_app, action="approve", action_id=action_id)
     service.execute_approved_mass_revocation.assert_called_once_with(guild, action_id, admin=admin_user)
     inter_app.followup.send.assert_called_once_with("Approved via slash", ephemeral=True)
 
     # 3. Reject action
-    inter_rej = MagicMock(spec=discord.Interaction)
-    inter_rej.guild = guild
-    inter_rej.user = admin_user
-    inter_rej.response.defer = AsyncMock()
-    inter_rej.followup.send = AsyncMock()
+    inter_rej = make_interaction(guild, admin_user)
 
     await cog.mass_revocation.callback(cog, inter_rej, action="reject", action_id=action_id)
     service.reject_mass_revocation.assert_called_once_with(guild, action_id, admin=admin_user)
@@ -1077,11 +1024,7 @@ async def test_user_info_and_lookup_modal(db):
     assert not any("SECRET_EVENT" in f.value or "Other server private note" in f.value for f in embed.fields)
 
     # Test slash command user_info
-    inter = MagicMock(spec=discord.Interaction)
-    inter.guild = guild
-    inter.user = admin_user
-    inter.response.defer = AsyncMock()
-    inter.followup.send = AsyncMock()
+    inter = make_interaction(guild, admin_user)
 
     await cog.user_info.callback(cog, inter, user=target_member)
     inter.followup.send.assert_called_once()
@@ -1094,11 +1037,7 @@ async def test_user_info_and_lookup_modal(db):
     modal = UserLookupModal(cog=cog, dashboard_view=dashboard_view)
     modal.user_input._value = str(test_user_id)
 
-    modal_inter = MagicMock(spec=discord.Interaction)
-    modal_inter.guild = guild
-    modal_inter.user = admin_user
-    modal_inter.response.defer = AsyncMock()
-    modal_inter.followup.send = AsyncMock()
+    modal_inter = make_interaction(guild, admin_user)
 
     await modal.on_submit(modal_inter)
     modal_inter.followup.send.assert_called_once()
@@ -1122,11 +1061,7 @@ async def test_admin_src_slash_command(db):
     admin_user.guild_permissions.administrator = True
     admin_user.id = 998877
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1. status (default: disabled)
     await cog.src_command.callback(cog, interaction, action="status")
@@ -1208,11 +1143,7 @@ async def test_admin_dashboard_src_role_controls(db):
 
 
 def _mass_view_interaction(guild, admin_user, embed=None):
-    inter = MagicMock(spec=discord.Interaction)
-    inter.guild = guild
-    inter.user = admin_user
-    inter.response.defer = AsyncMock()
-    inter.followup.send = AsyncMock()
+    inter = make_interaction(guild, admin_user)
     inter.message = MagicMock()
     inter.message.embeds = [embed] if embed else []
     inter.message.edit = AsyncMock()
@@ -1264,11 +1195,7 @@ async def test_mass_revocation_view_targets_message_action_and_keeps_view_intact
 def _admin_interaction(guild):
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
     return interaction
 
 

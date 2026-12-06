@@ -2,6 +2,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+from conftest import make_interaction, make_role
 
 from tarveri.cogs.admin_cog import AdminCog
 from tarveri.config import SRC_ROLES
@@ -138,9 +139,7 @@ async def test_guest_ticket_resolution_cas_idempotency(db):
     guild.me.guild_permissions.manage_roles = True
     guild.me.guild_permissions.kick_members = True
 
-    guest_role = MagicMock(spec=discord.Role)
-    guest_role.name = "Guest(Approved)"
-    guest_role.position = 1
+    guest_role = make_role("Guest(Approved)", 1)
     guild.roles.append(guest_role)
 
     applicant = MagicMock(spec=discord.Member)
@@ -216,11 +215,7 @@ async def test_admin_unverify_idempotent_multiple_runs(db):
     target_user.id = 999888
     target_user.mention = "<@999888>"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1st call on unverified user
     await cog.unverify.callback(cog, interaction, user=target_user)
@@ -229,9 +224,7 @@ async def test_admin_unverify_idempotent_multiple_runs(db):
     # Now verify user
     await db.record_verification(target_user.id, "hash_idem", "M")
     member = MagicMock(spec=discord.Member)
-    faculty_role = MagicMock(spec=discord.Role)
-    faculty_role.name = "FOCS"
-    faculty_role.position = 5
+    faculty_role = make_role("FOCS", 5)
     member.roles = [faculty_role]
     member.remove_roles = AsyncMock()
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[guild])

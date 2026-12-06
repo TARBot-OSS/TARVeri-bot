@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+from conftest import make_role
 
 from tarveri.cogs.admin_cog import AdminCog
 from tarveri.cogs.admin_dashboard_modals import NOT_IN_GUILD_MSG
@@ -17,9 +18,7 @@ from tarveri.views.guest_views import VouchModal
 
 
 def _role(name: str, position: int) -> MagicMock:
-    role = MagicMock(spec=discord.Role)
-    role.name = name
-    role.position = position
+    role = make_role(name, position)
     return role
 
 

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from conftest import make_interaction
 from PIL import Image
 
 from tarveri.cogs.card_cog import CardCog
@@ -237,11 +238,7 @@ async def test_card_cog_slash_and_context_menu(tmp_path):
         user.premium_since = None
         user.joined_at = None
 
-        interaction = MagicMock(spec=discord.Interaction)
-        interaction.guild = guild
-        interaction.user = user
-        interaction.response.defer = AsyncMock()
-        interaction.followup.send = AsyncMock()
+        interaction = make_interaction(guild, user)
 
         # 1. Test /card self (public by default)
         await cog.card.callback(cog, interaction, member=None, hidden=False)

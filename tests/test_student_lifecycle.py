@@ -7,6 +7,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+from conftest import make_role
 
 from tarveri.cogs.verification_cog import (
     ExpiryAnomalyConfirmView,
@@ -756,15 +757,9 @@ async def test_process_student_dropout_service_lifecycle(db):
     guild.id = 1234
     guild.name = "TARUMT Main Campus"
 
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 5
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Degree"
-    lvl_role.position = 3
+    fac_role = make_role("FOCS", 5)
+    camp_role = make_role("KL Main Campus", 4)
+    lvl_role = make_role("Degree", 3)
 
     bot = MagicMock()
     bot.guilds = [guild]
@@ -774,9 +769,7 @@ async def test_process_student_dropout_service_lifecycle(db):
     user_id = 554433
     await db.record_verification(user_id, "hash_drop_2", "M", campus_code="W", level_code="R")
 
-    guest_role = MagicMock(spec=discord.Role)
-    guest_role.name = "Guest(Approved)"
-    guest_role.position = 2
+    guest_role = make_role("Guest(Approved)", 2)
     guild.create_role = AsyncMock(return_value=guest_role)
 
     member = MagicMock(spec=discord.Member)
@@ -850,9 +843,7 @@ async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_pat
         guild.id = 4321
         guild.name = "Blacklisting Campus"
         guild.roles = []
-        guest_role = MagicMock(spec=discord.Role)
-        guest_role.name = "Guest(Approved)"
-        guest_role.position = 2
+        guest_role = make_role("Guest(Approved)", 2)
         guild.create_role = AsyncMock(return_value=guest_role)
         me = MagicMock()
         me.guild_permissions.manage_roles = True
@@ -881,3 +872,14 @@ async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_pat
         member.add_roles.assert_not_called()
     finally:
         await db.close()
+
+
+def test_expired_card_gets_alumni_notice():
+    notice = VerificationService._expired_card_notice("2000-01-01")
+    assert "Alumni / Academic Status Notice" in notice
+    assert "TARUMT Alumni" in notice
+
+
+def test_valid_card_gets_no_notice():
+    assert VerificationService._expired_card_notice("2999-01-01") == ""
+    assert VerificationService._expired_card_notice(None) == ""

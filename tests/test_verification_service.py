@@ -2,6 +2,7 @@ import sqlite3
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
+from conftest import make_role
 
 from tarveri.config import hash_student_id, parse_student_id
 from tarveri.database import Database
@@ -199,19 +200,13 @@ async def test_perform_verification_role_creation_and_assignment_success(tmp_pat
     guild.me.guild_permissions.manage_roles = True
     guild.me.top_role = MagicMock()
 
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 10
+    fac_role = make_role("FOCS", 10)
     fac_role.__ge__.return_value = False
 
-    campus_role = MagicMock(spec=discord.Role)
-    campus_role.name = "KL Main Campus"
-    campus_role.position = 9
+    campus_role = make_role("KL Main Campus", 9)
     campus_role.__ge__.return_value = False
 
-    level_role = MagicMock(spec=discord.Role)
-    level_role.name = "Diploma"
-    level_role.position = 8
+    level_role = make_role("Diploma", 8)
     level_role.__ge__.return_value = False
 
     def _create_role_side_effect(**kwargs):
@@ -359,22 +354,16 @@ async def test_reconcile_verified_members_restores_missing_faculty_role(tmp_path
     guild.name = "Reconcile Guild"
 
     # Setup FOCS role
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 10
+    focs_role = make_role("FOCS", 10)
     guild.roles = [focs_role]
 
     guild.me = MagicMock()
     guild.me.guild_permissions.manage_roles = True
-    bot_top_role = MagicMock(spec=discord.Role)
-    bot_top_role.name = "TARVeri Bot"
-    bot_top_role.position = 50
+    bot_top_role = make_role("TARVeri Bot", 50)
     guild.me.top_role = bot_top_role
 
     # Student 55555 is verified in DB as FOCS ("M"), has campus role, but missing faculty role in Discord
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 8
+    camp_role = make_role("KL Main Campus", 8)
     guild.roles = [focs_role, camp_role]
 
     member = MagicMock(spec=discord.Member)
@@ -411,17 +400,11 @@ async def test_backfill_branch_roles_migration(tmp_path):
     guild.id = 888999
     guild.name = "Migration Guild"
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 10
+    focs_role = make_role("FOCS", 10)
 
-    penang_role = MagicMock(spec=discord.Role)
-    penang_role.name = "Penang Branch"
-    penang_role.position = 8
+    penang_role = make_role("Penang Branch", 8)
 
-    degree_role = MagicMock(spec=discord.Role)
-    degree_role.name = "Degree"
-    degree_role.position = 6
+    degree_role = make_role("Degree", 6)
 
     guild.roles = [focs_role, penang_role, degree_role]
     guild.me = MagicMock()
@@ -486,9 +469,7 @@ def test_diagnose_guild_permissions_hierarchy_and_permissions():
 
     # 2. Hierarchy conflict: Faculty role higher than bot role
     guild.me.guild_permissions.manage_roles = True
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 20  # Higher than bot (10)
+    focs_role = make_role("FOCS", 20)  # Higher than bot (10)
     guild.roles = [focs_role]
 
     warnings = service.diagnose_guild_permissions(guild)
@@ -500,9 +481,7 @@ def test_diagnose_guild_permissions_hierarchy_and_permissions():
     assert warnings == []
 
     # 4. Duplicate role detection: multiple roles matching same faculty
-    extra_focs = MagicMock(spec=discord.Role)
-    extra_focs.name = "focs"
-    extra_focs.position = 5
+    extra_focs = make_role("focs", 5)
     guild.roles = [focs_role, extra_focs]
     warnings = service.diagnose_guild_permissions(guild)
     assert any("Duplicate faculty roles detected" in w and "FOCS" in w for w in warnings)
@@ -636,19 +615,13 @@ async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_ro
     guild.name = "Banana Hub"
 
     # Server already has existing roles (FOCS, KL Main Campus, Diploma)
-    existing_role = MagicMock(spec=discord.Role)
-    existing_role.name = "FOCS"
-    existing_role.position = 5
+    existing_role = make_role("FOCS", 5)
     existing_role.__ge__.return_value = False
 
-    existing_campus = MagicMock(spec=discord.Role)
-    existing_campus.name = "KL Main Campus"
-    existing_campus.position = 4
+    existing_campus = make_role("KL Main Campus", 4)
     existing_campus.__ge__.return_value = False
 
-    existing_level = MagicMock(spec=discord.Role)
-    existing_level.name = "Diploma"
-    existing_level.position = 3
+    existing_level = make_role("Diploma", 3)
     existing_level.__ge__.return_value = False
 
     guild.roles = [existing_role, existing_campus, existing_level]
@@ -927,23 +900,17 @@ async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
     guild.name = "SRC Protection Guild"
 
     # Regular FOCS role
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 15
+    focs_role = make_role("FOCS", 15)
     focs_role.members = []
     focs_role.delete = AsyncMock()
 
     # FOCS SRC role (MUST NEVER be matched or deleted)
-    focs_src_role = MagicMock(spec=discord.Role)
-    focs_src_role.name = "FOCS SRC"
-    focs_src_role.position = 12
+    focs_src_role = make_role("FOCS SRC", 12)
     focs_src_role.members = []
     focs_src_role.delete = AsyncMock()
 
     # FOET Council role
-    foet_council = MagicMock(spec=discord.Role)
-    foet_council.name = "FOET Council"
-    foet_council.position = 10
+    foet_council = make_role("FOET Council", 10)
     foet_council.members = []
     foet_council.delete = AsyncMock()
 
@@ -1051,20 +1018,14 @@ async def test_perform_verification_when_student_already_has_target_faculty_role
     guild.me.top_role = MagicMock()
 
     # Pre-existing faculty role in member.roles
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 5
+    fac_role = make_role("FOCS", 5)
     fac_role.__ge__.return_value = False
     guild.roles = [fac_role]
 
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
+    camp_role = make_role("KL Main Campus", 4)
     camp_role.__ge__.return_value = False
 
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Diploma"
-    lvl_role.position = 3
+    lvl_role = make_role("Diploma", 3)
     lvl_role.__ge__.return_value = False
 
     def _create_role_side_effect(**kwargs):
@@ -1145,24 +1106,16 @@ async def test_perform_verification_when_student_has_conflicting_faculty_role(tm
     guild.me.top_role = MagicMock()
 
     # Wrong faculty role manually self-assigned earlier
-    wrong_role = MagicMock(spec=discord.Role)
-    wrong_role.name = "FAFB"
-    wrong_role.position = 5
+    wrong_role = make_role("FAFB", 5)
     wrong_role.__ge__.return_value = False
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 5
+    focs_role = make_role("FOCS", 5)
     focs_role.__ge__.return_value = False
 
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
+    camp_role = make_role("KL Main Campus", 4)
     camp_role.__ge__.return_value = False
 
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Diploma"
-    lvl_role.position = 3
+    lvl_role = make_role("Diploma", 3)
     lvl_role.__ge__.return_value = False
 
     guild.roles = [wrong_role]
@@ -1411,17 +1364,11 @@ async def test_unverify_member_cross_server(db):
     bot_m1.top_role = bot_top1
     g1.me = bot_m1
 
-    focs_r1 = MagicMock(spec=discord.Role)
-    focs_r1.name = "FOCS"
-    focs_r1.position = 5
+    focs_r1 = make_role("FOCS", 5)
 
-    camp_r1 = MagicMock(spec=discord.Role)
-    camp_r1.name = "KL Main Campus"
-    camp_r1.position = 4
+    camp_r1 = make_role("KL Main Campus", 4)
 
-    alumni_r1 = MagicMock(spec=discord.Role)
-    alumni_r1.name = "TARUMT Alumni"
-    alumni_r1.position = 3
+    alumni_r1 = make_role("TARUMT Alumni", 3)
 
     m_g1 = MagicMock(spec=discord.Member)
     m_g1.id = user_id
@@ -1440,9 +1387,7 @@ async def test_unverify_member_cross_server(db):
     bot_m2.top_role = bot_top2
     g2.me = bot_m2
 
-    focs_r2 = MagicMock(spec=discord.Role)
-    focs_r2.name = "FOCS"
-    focs_r2.position = 6
+    focs_r2 = make_role("FOCS", 6)
 
     m_g2 = MagicMock(spec=discord.Member)
     m_g2.id = user_id
@@ -1488,9 +1433,7 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     bot_top1.position = 20
     bot_m1.top_role = bot_top1
     g_opt_out.me = bot_m1
-    r_focs1 = MagicMock(spec=discord.Role)
-    r_focs1.name = "FOCS"
-    r_focs1.position = 5
+    r_focs1 = make_role("FOCS", 5)
     g_opt_out.roles = [r_focs1]
 
     m1 = MagicMock(spec=discord.Member)
@@ -1509,9 +1452,7 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     bot_top2.position = 20
     bot_m2.top_role = bot_top2
     g_opt_in.me = bot_m2
-    r_focs2 = MagicMock(spec=discord.Role)
-    r_focs2.name = "FOCS"
-    r_focs2.position = 5
+    r_focs2 = make_role("FOCS", 5)
     g_opt_in.roles = [r_focs2]
 
     m2 = MagicMock(spec=discord.Member)
@@ -1575,12 +1516,8 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     bot_m.top_role = bot_top
     guild.me = bot_m
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 5
-    kl_role = MagicMock(spec=discord.Role)
-    kl_role.name = "KL Main Campus"
-    kl_role.position = 4
+    focs_role = make_role("FOCS", 5)
+    kl_role = make_role("KL Main Campus", 4)
     guild.roles = [focs_role, kl_role]
 
     await db.set_guild_email_verification(guild.id, enabled=True)
