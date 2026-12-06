@@ -59,9 +59,12 @@ class TARVeriBot(commands.Bot):
             command_prefix=commands.when_mentioned,
             intents=intents,
             help_command=None,
+            max_messages=None,  # no on_message_edit/delete listeners need the message cache
+            member_cache_flags=discord.MemberCacheFlags(joined=True, voice=False),
+            chunk_guilds_at_startup=settings.chunk_guilds_at_startup,
         )
         self.settings = settings
-        self.db = Database(settings.db_path)
+        self.db = Database(settings.db_path, mmap_size_mb=settings.sqlite_mmap_size_mb)
         self.rate_limiter = RateLimiter(
             max_attempts=settings.rate_limit_max_attempts,
             window_seconds=settings.rate_limit_window_seconds,
@@ -136,7 +139,9 @@ class TARVeriBot(commands.Bot):
             StorageGuardService(db=self.db, settings=settings) if settings.enable_storage_guard else None
         )
         self.random_tag_service = RandomTagService(bot=self, db=self.db)
-        self.uptime_service = UptimeService(db=self.db)
+        self.uptime_service = UptimeService(
+            db=self.db, heartbeat_interval_seconds=settings.uptime_heartbeat_interval_seconds
+        )
         self.dead_letter_service = (
             DeadLetterQueueService(
                 bot=self,

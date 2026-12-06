@@ -15,3 +15,5 @@ class BaseRepoMixin:
 
     _conn: aiosqlite.Connection | None
     admin_role_ids: dict[int, int]
+    _guild_channels_cache: dict[int, tuple[int | None, int | None]]
+    lifecycle_check_cache: dict[int, float]

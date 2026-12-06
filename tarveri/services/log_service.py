@@ -379,7 +379,7 @@ class LogRotationService:
         """Periodic loop executing log rotation and archiving."""
         # Initial run on startup
         try:
-            self.trigger_rotation()
+            await asyncio.to_thread(self.trigger_rotation)
         except Exception as e:
             logger.warning(f"Initial log rotation run encountered an error: {e}")
 
@@ -387,7 +387,7 @@ class LogRotationService:
             while True:
                 await asyncio.sleep(self.check_interval_seconds)
                 try:
-                    self.trigger_rotation()
+                    await asyncio.to_thread(self.trigger_rotation)
                 except Exception as e:
                     logger.warning(f"Periodic log rotation check encountered an error: {e}")
         except asyncio.CancelledError:

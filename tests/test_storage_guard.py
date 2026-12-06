@@ -102,9 +102,10 @@ async def test_self_heal_prunes_before_truncating_wal(mock_settings):
     db = MagicMock()
     calls: list[str] = []
     db.prune_audit_logs = AsyncMock(side_effect=lambda **kw: calls.append("prune"))
+    db.incremental_vacuum = AsyncMock(side_effect=lambda **kw: calls.append("vacuum"))
     db.checkpoint_wal = AsyncMock(side_effect=lambda **kw: calls.append(f"checkpoint:{kw.get('mode')}"))
     service = StorageGuardService(db=db, settings=mock_settings)
 
     await service._self_heal_storage()
 
-    assert calls[:2] == ["prune", "checkpoint:TRUNCATE"]
+    assert calls[:3] == ["prune", "vacuum", "checkpoint:TRUNCATE"]

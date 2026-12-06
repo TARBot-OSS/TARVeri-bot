@@ -396,7 +396,10 @@ def _draw_card_image(data: dict[str, Any], avatar_bytes: bytes | None) -> io.Byt
 
     # Blur overlay for smooth radiant ambient lighting
     overlay = overlay.filter(ImageFilter.GaussianBlur(30))
-    base = Image.alpha_composite(base, overlay)
+    composited = Image.alpha_composite(base, overlay)
+    base.close()
+    overlay.close()
+    base = composited
     draw = ImageDraw.Draw(base)
 
     # 2. Outer Card Frame & Rounded Border
@@ -453,12 +456,15 @@ def _draw_card_image(data: dict[str, Any], avatar_bytes: bytes | None) -> io.Byt
 
             avatar_img = Image.new("RGBA", (avatar_size, avatar_size), (0, 0, 0, 0))
             avatar_img.paste(raw_av, (0, 0), mask)
+            raw_av.close()
+            mask.close()
         except Exception as e:
             logger.debug(f"Failed to process avatar bytes for card: {e}")
             avatar_img = None
 
     if avatar_img:
         base.paste(avatar_img, (avatar_box[0], avatar_box[1]), avatar_img)
+        avatar_img.close()
     else:
         # Default placeholder avatar with initial
         draw.rounded_rectangle(avatar_box, radius=16, fill=(*primary_color, 120))
@@ -615,5 +621,6 @@ def _draw_card_image(data: dict[str, Any], avatar_bytes: bytes | None) -> io.Byt
     # Output to BytesIO PNG
     buffer = io.BytesIO()
     base.save(buffer, format="PNG", optimize=True)
+    base.close()
     buffer.seek(0)
     return buffer
