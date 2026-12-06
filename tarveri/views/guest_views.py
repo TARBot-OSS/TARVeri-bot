@@ -312,6 +312,34 @@ async def _resolve_review_thread(
     return None
 
 
+async def _finalize_review_thread(
+    guest_service: GuestService,
+    interaction: discord.Interaction,
+    ticket: dict[str, Any],
+    applicant_member: discord.Member | None,
+    notice: str,
+    reason: str,
+) -> None:
+    """Posts the closing notice, removes applicant/referrer from the review thread, then locks and archives it."""
+    thread = await _resolve_review_thread(guest_service, interaction, ticket)
+    if not thread:
+        return
+    try:
+        await thread.send(notice)
+    except (discord.HTTPException, discord.Forbidden):
+        pass
+    await asyncio.sleep(1.5)
+    members_to_remove = []
+    if applicant_member:
+        members_to_remove.append(applicant_member)
+    referrer_id = ticket.get("referrer_id")
+    if referrer_id and interaction.guild:
+        members_to_remove.append(interaction.guild.get_member(referrer_id) or discord.Object(id=referrer_id))
+    res = guest_service.safe_close_and_archive_thread(thread, reason=reason, members_to_remove=members_to_remove)
+    if inspect.isawaitable(res):
+        await res
+
+
 class RejectReasonModal(discord.ui.Modal, title="🛑 Rejection Reason"):
     reason = discord.ui.TextInput(
         label="Reason for Rejection",
@@ -351,30 +379,14 @@ class RejectReasonModal(discord.ui.Modal, title="🛑 Rejection Reason"):
 
         await interaction.followup.send(reply_msg, ephemeral=True)
 
-        thread = await _resolve_review_thread(self.guest_service, interaction, self.ticket)
-        if thread:
-            try:
-                await thread.send(
-                    f"🛑 **Application Rejected by {interaction.user.mention}.** This thread will be locked and archived."
-                )
-            except (discord.HTTPException, discord.Forbidden):
-                pass
-            await asyncio.sleep(1.5)
-            members_to_remove = []
-            if applicant_member:
-                members_to_remove.append(applicant_member)
-            referrer_id = self.ticket.get("referrer_id")
-            if referrer_id and interaction.guild:
-                ref_m = interaction.guild.get_member(referrer_id) or discord.Object(id=referrer_id)
-                members_to_remove.append(ref_m)
-
-            res = self.guest_service.safe_close_and_archive_thread(
-                thread,
-                reason=f"TARVeri: Guest rejected by {interaction.user}",
-                members_to_remove=members_to_remove,
-            )
-            if inspect.isawaitable(res):
-                await res
+        await _finalize_review_thread(
+            self.guest_service,
+            interaction,
+            self.ticket,
+            applicant_member,
+            f"🛑 **Application Rejected by {interaction.user.mention}.** This thread will be locked and archived.",
+            f"TARVeri: Guest rejected by {interaction.user}",
+        )
 
 
 class CloseTicketModal(discord.ui.Modal, title="🔒 Close Ticket (Without Kicking)"):
@@ -418,37 +430,21 @@ class CloseTicketModal(discord.ui.Modal, title="🔒 Close Ticket (Without Kicki
 
             await interaction.followup.send(reply_msg, ephemeral=True)
 
-            thread = await _resolve_review_thread(self.guest_service, interaction, self.ticket)
-            if thread:
-                reason_note = (
-                    f'\n> **Reason:** *"{self.reason.value.strip()}"*'
-                    if self.reason.value and self.reason.value.strip()
-                    else ""
-                )
-                try:
-                    await thread.send(
-                        f"🔒 **Ticket manually closed by {interaction.user.mention}.**\n"
-                        f"*(Applicant remains in the server; no role changes or kicks executed)*{reason_note}\n\n"
-                        f"This thread will be locked and archived."
-                    )
-                except (discord.HTTPException, discord.Forbidden):
-                    pass
-                await asyncio.sleep(1.5)
-                members_to_remove = []
-                if applicant_member:
-                    members_to_remove.append(applicant_member)
-                referrer_id = self.ticket.get("referrer_id")
-                if referrer_id and interaction.guild:
-                    ref_m = interaction.guild.get_member(referrer_id) or discord.Object(id=referrer_id)
-                    members_to_remove.append(ref_m)
-
-                res = self.guest_service.safe_close_and_archive_thread(
-                    thread,
-                    reason=f"TARVeri: Ticket manually closed by {interaction.user}",
-                    members_to_remove=members_to_remove,
-                )
-                if inspect.isawaitable(res):
-                    await res
+            reason_note = (
+                f'\n> **Reason:** *"{self.reason.value.strip()}"*'
+                if self.reason.value and self.reason.value.strip()
+                else ""
+            )
+            await _finalize_review_thread(
+                self.guest_service,
+                interaction,
+                self.ticket,
+                applicant_member,
+                f"🔒 **Ticket manually closed by {interaction.user.mention}.**\n"
+                f"*(Applicant remains in the server; no role changes or kicks executed)*{reason_note}\n\n"
+                f"This thread will be locked and archived.",
+                f"TARVeri: Ticket manually closed by {interaction.user}",
+            )
         else:
             await interaction.followup.send(reply_msg, ephemeral=True)
 
@@ -768,30 +764,14 @@ class GuestReviewThreadView(discord.ui.View):
 
             await interaction.followup.send(msg, ephemeral=True)
             schedule_ttl_delete(interaction, delay=60.0)
-            thread = await _resolve_review_thread(self.guest_service, interaction, ticket)
-            if thread:
-                try:
-                    await thread.send(
-                        f"🎉 **Application Approved by {interaction.user.mention}!** Double verification completed. This thread will be locked and archived."
-                    )
-                except (discord.HTTPException, discord.Forbidden):
-                    pass
-                await asyncio.sleep(1.5)
-                members_to_remove = []
-                if applicant_member:
-                    members_to_remove.append(applicant_member)
-                referrer_id = ticket.get("referrer_id")
-                if referrer_id and interaction.guild:
-                    ref_m = interaction.guild.get_member(referrer_id) or discord.Object(id=referrer_id)
-                    members_to_remove.append(ref_m)
-
-                res = self.guest_service.safe_close_and_archive_thread(
-                    thread,
-                    reason=f"TARVeri: Guest approved by {interaction.user}",
-                    members_to_remove=members_to_remove,
-                )
-                if inspect.isawaitable(res):
-                    await res
+            await _finalize_review_thread(
+                self.guest_service,
+                interaction,
+                ticket,
+                applicant_member,
+                f"🎉 **Application Approved by {interaction.user.mention}!** Double verification completed. This thread will be locked and archived.",
+                f"TARVeri: Guest approved by {interaction.user}",
+            )
         else:
             await interaction.followup.send(msg, ephemeral=True)
             schedule_ttl_delete(interaction, delay=60.0)

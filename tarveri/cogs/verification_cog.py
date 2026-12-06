@@ -47,6 +47,7 @@ from tarveri.views.verification_views import (
     StudentLifecycleResolutionView,
     StudentOtpModal,
     VerificationModal,
+    _maybe_lifecycle_view,
     build_expiry_anomaly_embed,
     start_email_otp_flow,
 )
@@ -188,17 +189,7 @@ class VerificationCog(commands.Cog, name="Verification"):
                 raw_student_id,
                 **kwargs,
             )
-            view = None
-            if self.db and isinstance(interaction.user.id, int):
-                try:
-                    details = await self.db.get_verification_details(interaction.user.id)
-                    if details and details.get("is_alumni") == 0:
-                        card_exp = details.get("card_expiry_date")
-                        today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                        if card_exp and card_exp < today_iso:
-                            view = StudentLifecycleResolutionView(self.service, self.db)
-                except Exception as e:
-                    logger.debug("Could not determine student lifecycle state: %s", e)
+            view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
             if view:
                 await interaction.followup.send(response_text, view=view, ephemeral=True)
@@ -935,17 +926,7 @@ class VerificationCog(commands.Cog, name="Verification"):
                 else:
                     response = await self.service.perform_verification(message.author, student_id_input)
                 if response:
-                    view = None
-                    if self.db and isinstance(message.author.id, int):
-                        try:
-                            details = await self.db.get_verification_details(message.author.id)
-                            if details and details.get("is_alumni") == 0:
-                                card_exp = details.get("card_expiry_date")
-                                today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                                if card_exp and card_exp < today_iso:
-                                    view = StudentLifecycleResolutionView(self.service, self.db)
-                        except Exception as e:
-                            logger.debug("Could not determine student lifecycle state: %s", e)
+                    view = await _maybe_lifecycle_view(self.service, self.db, message.author.id)
                     if view:
                         await message.author.send(response, view=view)
                     else:

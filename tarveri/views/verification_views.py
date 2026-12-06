@@ -292,17 +292,7 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
             self.student_id,
             raw_expiry_date=self.parsed_iso_date,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         header = f"✅ **Expiry Date Confirmed**: Recorded as `{format_card_expiry_display(self.parsed_iso_date)}` (`{self.parsed_iso_date}`).\n\n"
         final_msg = header + response_text
@@ -341,17 +331,7 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
             self.student_id,
             raw_expiry_date=None,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         if lifecycle_view:
             await interaction.followup.send(response_text, view=lifecycle_view, ephemeral=True)
@@ -421,17 +401,7 @@ class ReEnterExpiryModal(discord.ui.Modal, title="✏️ Re-enter Card Expiry Da
             self.student_id,
             raw_expiry_date=new_iso,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         if lifecycle_view:
             await interaction.followup.send(response_text, view=lifecycle_view, ephemeral=True)
@@ -718,6 +688,21 @@ class StudentDropoutConfirmModal(discord.ui.Modal, title="⚠️ Confirm Studies
         schedule_ttl_delete(interaction, delay=60.0)
 
 
+async def _maybe_lifecycle_view(service: Any, db: Any, user_id: Any) -> StudentLifecycleResolutionView | None:
+    """Returns the lifecycle resolution view when a non-alumni student's recorded card has already expired."""
+    if not db or not isinstance(user_id, int):
+        return None
+    try:
+        details = await db.get_verification_details(user_id)
+        if details and details.get("is_alumni") == 0:
+            card_exp = details.get("card_expiry_date")
+            if card_exp and card_exp < datetime.now(get_configured_tz()).strftime("%Y-%m-%d"):
+                return StudentLifecycleResolutionView(service, db)
+    except Exception as e:
+        logger.debug("Could not determine student lifecycle state: %s", e)
+    return None
+
+
 class StudentLifecycleResolutionView(discord.ui.View):
     """Interactive persistent view presented to students whose card expiry is reached."""
 
@@ -897,17 +882,7 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
             student_id_val,
             **kwargs,
         )
-        view = None
-        if hasattr(self.service, "db") and self.service.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.service.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        view = StudentLifecycleResolutionView(self.service, self.service.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        view = await _maybe_lifecycle_view(self.service, getattr(self.service, "db", None), interaction.user.id)
 
         if view:
             await interaction.followup.send(response_text, view=view, ephemeral=True)
