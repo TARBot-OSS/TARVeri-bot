@@ -51,11 +51,37 @@ class GuestService:
         self.rate_limiter = rate_limiter
         self.role_manager = RoleManager(db)
         self._lock = asyncio.Lock()
-        self._role_locks: dict[int, asyncio.Lock] = {}
         self._escalation_task: asyncio.Task[None] | None = None
 
-    def _get_guild_role_lock(self, guild_id: int) -> asyncio.Lock:
-        return self.role_manager.get_guild_role_lock(guild_id)
+    @staticmethod
+    async def _get_or_fetch_member(guild: discord.Guild, user_id: int) -> discord.Member | None:
+        """Cached member, else a live fetch; None if they are not in the guild."""
+        member = guild.get_member(user_id)
+        if member or not hasattr(guild, "fetch_member"):
+            return member
+        try:
+            return await guild.fetch_member(user_id)
+        except (discord.NotFound, discord.HTTPException):
+            return None
+
+    @staticmethod
+    async def _grant_parent_thread_permissions(parent_ch: Any, member: Any, reason: str) -> None:
+        """Lets a member view and chat in private review threads under the parent channel."""
+        if not hasattr(parent_ch, "set_permissions"):
+            return
+        try:
+            overwrite = parent_ch.overwrites_for(member)
+            overwrite.view_channel = True
+            overwrite.send_messages_in_threads = True
+            overwrite.read_message_history = True
+            overwrite.attach_files = True
+            overwrite.embed_links = True
+            overwrite.add_reactions = True
+            res = parent_ch.set_permissions(member, overwrite=overwrite, reason=reason)
+            if inspect.isawaitable(res):
+                await res
+        except (discord.HTTPException, discord.Forbidden):
+            pass
 
     async def _is_blacklisted_identity(self, guild_id: int, user_id: int) -> tuple[bool, str | None]:
         """Blacklist check that also matches the user's stored STUDENT_ID and EMAIL hashes."""
@@ -731,24 +757,9 @@ class GuestService:
                 return False, f"❌ Failed to create private thread: {e}", None
 
             # 8. Grant thread chat & participation permissions to applicant on parent channel
-            if hasattr(parent_ch, "set_permissions"):
-                try:
-                    app_overwrite = parent_ch.overwrites_for(applicant)
-                    app_overwrite.view_channel = True
-                    app_overwrite.send_messages_in_threads = True
-                    app_overwrite.read_message_history = True
-                    app_overwrite.attach_files = True
-                    app_overwrite.embed_links = True
-                    app_overwrite.add_reactions = True
-                    res = parent_ch.set_permissions(
-                        applicant,
-                        overwrite=app_overwrite,
-                        reason=f"TARVeri: Allow guest applicant {applicant} to view and chat in review thread",
-                    )
-                    if inspect.isawaitable(res):
-                        await res
-                except (discord.HTTPException, discord.Forbidden):
-                    pass
+            await self._grant_parent_thread_permissions(
+                parent_ch, applicant, f"TARVeri: Allow guest applicant {applicant} to view and chat in review thread"
+            )
 
             # 9. Invite applicant, referrer, and all admin team members
             try:
@@ -760,24 +771,11 @@ class GuestService:
             if referrer_id:
                 referrer_member = guild.get_member(referrer_id)
                 if referrer_member:
-                    if hasattr(parent_ch, "set_permissions"):
-                        try:
-                            ref_overwrite = parent_ch.overwrites_for(referrer_member)
-                            ref_overwrite.view_channel = True
-                            ref_overwrite.send_messages_in_threads = True
-                            ref_overwrite.read_message_history = True
-                            ref_overwrite.attach_files = True
-                            ref_overwrite.embed_links = True
-                            ref_overwrite.add_reactions = True
-                            res = parent_ch.set_permissions(
-                                referrer_member,
-                                overwrite=ref_overwrite,
-                                reason=f"TARVeri: Allow referring student {referrer_member} to view and chat in review thread",
-                            )
-                            if inspect.isawaitable(res):
-                                await res
-                        except (discord.HTTPException, discord.Forbidden):
-                            pass
+                    await self._grant_parent_thread_permissions(
+                        parent_ch,
+                        referrer_member,
+                        f"TARVeri: Allow referring student {referrer_member} to view and chat in review thread",
+                    )
 
                     try:
                         await thread.add_user(referrer_member)
@@ -859,12 +857,7 @@ class GuestService:
             await self.db.reopen_guest_ticket(ticket_id)
             return False, "❌ Guest role does not exist and bot lacks permission to create it."
 
-        applicant_member = guild.get_member(applicant_id)
-        if not applicant_member:
-            try:
-                applicant_member = await guild.fetch_member(applicant_id)
-            except (discord.NotFound, discord.HTTPException):
-                applicant_member = None
+        applicant_member = await self._get_or_fetch_member(guild, applicant_id)
 
         if applicant_member is None:
             await self.db.reopen_guest_ticket(ticket_id)
@@ -924,12 +917,7 @@ class GuestService:
             status_str = latest.get("status") if latest else "UNKNOWN"
             return False, f"⚠️ Ticket #{ticket_id} is already resolved ({status_str})."
 
-        applicant_member = guild.get_member(applicant_id)
-        if not applicant_member:
-            try:
-                applicant_member = await guild.fetch_member(applicant_id)
-            except (discord.NotFound, discord.HTTPException):
-                applicant_member = None
+        applicant_member = await self._get_or_fetch_member(guild, applicant_id)
 
         # 1. Send DM before kicking
         if applicant_member:
@@ -1239,6 +1227,37 @@ class GuestService:
             except (discord.HTTPException, discord.Forbidden):
                 pass
 
+    async def _close_thread_for_departure(
+        self,
+        guild: discord.Guild,
+        ticket: dict[str, Any],
+        applicant_member: discord.Member | None,
+        notice: str,
+        status: str,
+        archive_reason: str,
+    ) -> None:
+        """Notifies, marks the review embed with the departure status, archives the thread and drops overwrites."""
+        thread = await self._get_or_fetch_thread(guild, ticket.get("channel_id"))
+        if thread and not getattr(thread, "archived", False):
+            try:
+                await thread.send(notice)
+            except (discord.HTTPException, discord.Forbidden):
+                pass
+
+            try:
+                from tarveri.cogs.guest_cog import build_review_embed
+
+                starter_msg = getattr(thread, "starter_message", None)
+                if starter_msg and hasattr(starter_msg, "edit"):
+                    embed = build_review_embed(ticket, guild, applicant_member, status_override=status)
+                    await starter_msg.edit(embed=embed, view=discord.ui.View())
+            except Exception as exc:
+                logger.debug("Failed updating review message for departure: %s", exc)
+
+            await self.safe_close_and_archive_thread(thread, reason=archive_reason)
+
+        await self._cleanup_channel_overwrites(guild, ticket)
+
     async def handle_member_leave_or_ban(
         self,
         guild: discord.Guild,
@@ -1258,69 +1277,29 @@ class GuestService:
         try:
             open_applicant_ticket = await self.db.get_open_guest_ticket_for_applicant(guild.id, user.id)
             if open_applicant_ticket:
-                thread_id = open_applicant_ticket.get("channel_id")
-                thread = await self._get_or_fetch_thread(guild, thread_id)
-
-                if thread and not getattr(thread, "archived", False):
-                    reason_msg = "banned from" if is_ban else "left"
-                    try:
-                        await thread.send(
-                            f"🛑 **Guest applicant {reason_msg} the server.** This review ticket has been automatically closed and the thread is archived."
-                        )
-                    except (discord.HTTPException, discord.Forbidden):
-                        pass
-
-                    # Try to update starter review embed if found
-                    try:
-                        from tarveri.cogs.guest_cog import build_review_embed
-
-                        starter_msg = getattr(thread, "starter_message", None)
-                        if starter_msg and hasattr(starter_msg, "edit"):
-                            embed = build_review_embed(
-                                open_applicant_ticket, guild, None, status_override=revocation_status
-                            )
-                            await starter_msg.edit(embed=embed, view=discord.ui.View())
-                    except Exception as exc:
-                        logger.debug("Failed updating applicant review message: %s", exc)
-
-                    await self.safe_close_and_archive_thread(thread, reason=f"TARVeri: Applicant {reason_msg} server")
-
-                await self._cleanup_channel_overwrites(guild, open_applicant_ticket)
+                reason_msg = "banned from" if is_ban else "left"
+                await self._close_thread_for_departure(
+                    guild,
+                    open_applicant_ticket,
+                    None,
+                    f"🛑 **Guest applicant {reason_msg} the server.** This review ticket has been automatically closed and the thread is archived.",
+                    revocation_status,
+                    f"TARVeri: Applicant {reason_msg} server",
+                )
 
             # Check open tickets referred by this user
             open_referred = await self.db.list_guest_tickets(guild.id, status="OPEN", limit=100)
             for t in open_referred:
                 if t.get("referrer_id") == user.id:
-                    thread_id = t.get("channel_id")
-                    thread = await self._get_or_fetch_thread(guild, thread_id)
-
-                    if thread and not getattr(thread, "archived", False):
-                        reason_msg = "banned from" if is_ban else "left"
-                        try:
-                            await thread.send(
-                                f"🛑 **Referring student (<@{user.id}>) {reason_msg} the server.** This referral ticket has been cancelled and the thread is archived."
-                            )
-                        except (discord.HTTPException, discord.Forbidden):
-                            pass
-
-                        try:
-                            from tarveri.cogs.guest_cog import build_review_embed
-
-                            starter_msg = getattr(thread, "starter_message", None)
-                            if starter_msg and hasattr(starter_msg, "edit"):
-                                applicant_member = guild.get_member(t["applicant_id"])
-                                embed = build_review_embed(
-                                    t, guild, applicant_member, status_override=revocation_status
-                                )
-                                await starter_msg.edit(embed=embed, view=discord.ui.View())
-                        except Exception as exc:
-                            logger.debug("Failed updating referrer review message: %s", exc)
-
-                        await self.safe_close_and_archive_thread(
-                            thread, reason=f"TARVeri: Referrer {reason_msg} server"
-                        )
-
-                    await self._cleanup_channel_overwrites(guild, t)
+                    reason_msg = "banned from" if is_ban else "left"
+                    await self._close_thread_for_departure(
+                        guild,
+                        t,
+                        guild.get_member(t["applicant_id"]),
+                        f"🛑 **Referring student (<@{user.id}>) {reason_msg} the server.** This referral ticket has been cancelled and the thread is archived.",
+                        revocation_status,
+                        f"TARVeri: Referrer {reason_msg} server",
+                    )
         except Exception as e:
             logger.warning(f"Error notifying/archiving review threads for departing user {user}: {e}")
 
@@ -1380,12 +1359,7 @@ class GuestService:
                     logger.debug("Failed chunking guild members during downtime reconciliation: %s", exc)
 
             applicant_id = t["applicant_id"]
-            applicant_member = guild.get_member(applicant_id)
-            if not applicant_member and hasattr(guild, "fetch_member"):
-                try:
-                    applicant_member = await guild.fetch_member(applicant_id)
-                except (discord.NotFound, discord.HTTPException):
-                    applicant_member = None
+            applicant_member = await self._get_or_fetch_member(guild, applicant_id)
 
             # If applicant left or was banned during maintenance
             if not applicant_member:
@@ -1462,12 +1436,7 @@ class GuestService:
             # If referrer left or was banned during maintenance
             referrer_id = t.get("referrer_id")
             if referrer_id:
-                referrer_member = guild.get_member(referrer_id)
-                if not referrer_member and hasattr(guild, "fetch_member"):
-                    try:
-                        referrer_member = await guild.fetch_member(referrer_id)
-                    except (discord.NotFound, discord.HTTPException):
-                        referrer_member = None
+                referrer_member = await self._get_or_fetch_member(guild, referrer_id)
 
                 if not referrer_member:
                     is_ban = False
@@ -1516,12 +1485,7 @@ class GuestService:
             if not guild:
                 continue
             creator_id = ref["referrer_discord_id"]
-            creator = guild.get_member(creator_id)
-            if not creator and hasattr(guild, "fetch_member"):
-                try:
-                    creator = await guild.fetch_member(creator_id)
-                except (discord.NotFound, discord.HTTPException):
-                    creator = None
+            creator = await self._get_or_fetch_member(guild, creator_id)
 
             if not creator:
                 await self.db.revoke_active_referrals_for_user(guild.id, creator_id, status="LEFT_SERVER")
