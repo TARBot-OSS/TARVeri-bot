@@ -202,7 +202,8 @@ async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
         av_bytes = av_buf.getvalue()
 
         # Render card
-        buf = await service.render_card(guild, member, avatar_bytes=av_bytes)
+        card_data = await service.get_user_card_data(guild, member)
+        buf = await service.render_card_from_data(card_data, avatar_bytes=av_bytes)
         assert isinstance(buf, io.BytesIO)
 
         # Verify output is a valid PNG with 920x530 resolution

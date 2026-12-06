@@ -144,10 +144,6 @@ def parse_db_timestamp(ts_str: str | None, tz: tzinfo | None = None) -> datetime
         return None
 
 
-class CircuitBreakerError(Exception):
-    """Raised when an operation is attempted while the circuit breaker is OPEN."""
-
-
 class AsyncCircuitBreaker:
     """
     High-performance async Circuit Breaker for mission-critical I/O endpoints.
@@ -191,18 +187,3 @@ class AsyncCircuitBreaker:
             if self._fail_count >= self.fail_max or self._state == "half_open":
                 self._state = "open"
                 self._last_state_change = time.monotonic()
-
-    async def call(self, coro_func, *args, **kwargs):
-        state = self.current_state
-        if state == "open":
-            raise CircuitBreakerError(
-                f"Circuit breaker '{self.name}' is OPEN (fail threshold {self.fail_max} reached). "
-                f"Reset timeout ({self.reset_timeout}s) not elapsed yet."
-            )
-        try:
-            result = await coro_func(*args, **kwargs)
-            await self.record_success()
-            return result
-        except Exception:
-            await self.record_failure()
-            raise

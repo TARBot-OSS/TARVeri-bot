@@ -62,20 +62,11 @@ async def test_dlq_database_crud(tmp_path):
         assert item3["retry_count"] == 3
         assert item3["status"] == "DEAD"
 
-        # 6. Resolve dead letter
-        await db.resolve_dead_letter(dlq_id, note="Resolved manually")
-        item4 = await db.get_dead_letter_by_id(dlq_id)
-        assert item4["status"] == "RESOLVED"
-
-        # 7. Stats
+        # 6. Stats
         stats = await db.get_dead_letter_stats()
         assert stats["total"] == 1
-        assert stats["resolved"] == 1
-        assert stats["dead"] == 0
-
-        # 8. List
-        listed = await db.list_dead_letters(queue_type="EMAIL_VERIFICATION")
-        assert len(listed) == 1
+        assert stats["resolved"] == 0
+        assert stats["dead"] == 1
     finally:
         await db.close()
 

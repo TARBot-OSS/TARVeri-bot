@@ -289,15 +289,6 @@ class RoleManagementMixin(BaseVerificationMixin):
 
         return stats
 
-    async def find_faculty_role(self, guild: discord.Guild, role_name: str) -> discord.Role | None:
-        """
-        Finds an existing faculty role in a guild by searching in-memory cache first,
-        and querying Discord REST API (fetch_roles) as a fallback to guarantee no duplicates.
-        """
-        return await self.role_manager.find_role_in_guild(
-            guild, lambda roles: self._match_faculty_role_in_list(roles, role_name)
-        )
-
     async def get_or_create_faculty_role(self, guild: discord.Guild, role_name: str) -> discord.Role | None:
         """
         Finds an existing faculty role. ONLY creates a new role if the role absolutely does not exist.

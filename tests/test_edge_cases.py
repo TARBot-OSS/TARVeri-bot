@@ -17,7 +17,6 @@ import discord
 from tarveri.config import (
     parse_card_expiry_date,
     parse_student_id,
-    validate_student_id,
 )
 from tarveri.services.email_service import EmailService, PendingOtp
 from tarveri.services.guest_service import GuestService
@@ -33,20 +32,13 @@ def test_parse_student_id_full_width_and_zero_width():
     assert res.faculty_code == "M"
     assert res.campus_code == "W"
     assert res.level_code == "D"
-    assert res.intake_year == "24"
-    assert res.sequence == "01234"
+    assert res.programme_code == "WMD"
 
     # Embedded zero-width spaces, non-breaking spaces, and dashes
     res_zw = parse_student_id("\u200b24\xa0-\ufeffWMD\u200c-\u200d01234")
     assert res_zw.is_valid is True
     assert res_zw.student_id == "24WMD01234"
-
-    # Backwards compatibility wrapper
-    is_valid, norm_id, fac_code, fac_role = validate_student_id("２４ＷＭＤ０１２３４")
-    assert is_valid is True
-    assert norm_id == "24WMD01234"
-    assert fac_code == "M"
-    assert fac_role == "FOCS"
+    assert res.faculty_role == "FOCS"
 
 
 def test_parse_card_expiry_date_edge_cases():

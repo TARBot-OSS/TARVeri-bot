@@ -193,11 +193,6 @@ class ConsoleService(ConsoleCore):
                     hours, rem = divmod(sec, 3600)
                     mins, secs = divmod(rem, 60)
                     uptime_str = f"{hours}h {mins}m {secs}s"
-                elif hasattr(ups, "get_uptime_seconds"):
-                    sec = int(ups.get_uptime_seconds())
-                    hours, rem = divmod(sec, 3600)
-                    mins, secs = divmod(rem, 60)
-                    uptime_str = f"{hours}h {mins}m {secs}s"
             except Exception as exc:
                 self.log.debug("Failed computing uptime string: %s", exc)
 

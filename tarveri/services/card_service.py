@@ -360,16 +360,6 @@ class CardService:
         """Renders card directly from pre-fetched card data dictionary."""
         return await asyncio.to_thread(_draw_card_image, card_data, avatar_bytes)
 
-    async def render_card(
-        self,
-        guild: discord.Guild,
-        member: discord.Member | discord.User,
-        avatar_bytes: bytes | None = None,
-    ) -> io.BytesIO:
-        """Asynchronously renders a digital student card image, returning a BytesIO PNG buffer."""
-        card_data = await self.get_user_card_data(guild, member)
-        return await self.render_card_from_data(card_data, avatar_bytes)
-
 
 def _draw_card_image(data: dict[str, Any], avatar_bytes: bytes | None) -> io.BytesIO:
     """Synchronous Pillow rendering function executed in thread pool."""

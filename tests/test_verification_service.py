@@ -529,7 +529,7 @@ def test_diagnose_guild_permissions_thread_permissions():
     assert warnings == []
 
 
-async def test_find_faculty_role_multi_tier_matching():
+def test_match_faculty_role_multi_tier_matching():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -542,52 +542,52 @@ async def test_find_faculty_role_multi_tier_matching():
     r1.name = "FOCS"
     r1.position = 10
     guild.roles = [r1]
-    assert await service.find_faculty_role(guild, "FOCS") == r1
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r1
 
     # 2. Case-insensitive & trimmed match
     r2 = MagicMock(spec=discord.Role, name="focs ")
     r2.name = "focs "
     r2.position = 10
     guild.roles = [r2]
-    assert await service.find_faculty_role(guild, "FOCS") == r2
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r2
 
     # 3. Normalized alphanumeric / bracket / emoji match
     r3 = MagicMock(spec=discord.Role, name="[FOCS]")
     r3.name = "[FOCS]"
     r3.position = 10
     guild.roles = [r3]
-    assert await service.find_faculty_role(guild, "FOCS") == r3
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r3
 
     # 4. Prefix & word-boundary match
     r4 = MagicMock(spec=discord.Role, name="FOCS - Faculty of Computing")
     r4.name = "FOCS - Faculty of Computing"
     r4.position = 10
     guild.roles = [r4]
-    assert await service.find_faculty_role(guild, "FOCS") == r4
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r4
 
     # 5. Full name expansion without acronym (e.g. "Faculty of Computing and Information Technology")
     r5 = MagicMock(spec=discord.Role, name="Faculty of Computing and Information Technology")
     r5.name = "Faculty of Computing and Information Technology"
     r5.position = 10
     guild.roles = [r5]
-    assert await service.find_faculty_role(guild, "FOCS") == r5
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r5
 
     # 6. Pre-University Studies for CPUS
     r6 = MagicMock(spec=discord.Role, name="Centre for Pre-University Studies")
     r6.name = "Centre for Pre-University Studies"
     r6.position = 10
     guild.roles = [r6]
-    assert await service.find_faculty_role(guild, "CPUS") == r6
+    assert service._match_faculty_role_in_list(guild.roles, "CPUS") == r6
 
     # 7. Engineering & Technology for FOET
     r7 = MagicMock(spec=discord.Role, name="Faculty of Engineering & Technology")
     r7.name = "Faculty of Engineering & Technology"
     r7.position = 10
     guild.roles = [r7]
-    assert await service.find_faculty_role(guild, "FOET") == r7
+    assert service._match_faculty_role_in_list(guild.roles, "FOET") == r7
 
 
-async def test_find_faculty_role_live_fetch_roles_fallback():
+async def test_get_or_create_faculty_role_live_fetch_roles_fallback():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -602,10 +602,13 @@ async def test_find_faculty_role_live_fetch_roles_fallback():
     live_role.position = 15
     guild.fetch_roles = AsyncMock(return_value=[live_role])
 
-    # Should query fetch_roles and return the live role
-    found = await service.find_faculty_role(guild, "FOCS")
+    guild.create_role = AsyncMock()
+
+    # Should query fetch_roles and return the live role without creating a duplicate
+    found = await service.get_or_create_faculty_role(guild, "FOCS")
     assert found == live_role
     guild.fetch_roles.assert_called_once()
+    guild.create_role.assert_not_called()
 
 
 async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_role(tmp_path):

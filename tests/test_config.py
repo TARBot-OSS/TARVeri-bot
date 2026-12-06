@@ -6,7 +6,6 @@ from tarveri.config import (
     is_valid_student_email,
     mask_student_id,
     parse_student_id,
-    validate_student_id,
 )
 
 
@@ -29,27 +28,20 @@ def test_mask_student_id():
     assert mask_student_id("123") == "***"
 
 
-def test_validate_student_id_valid():
-    # Valid FOCS (M)
-    is_valid, norm_id, f_code, role = validate_student_id("  23wmd09867  ")
-    assert is_valid is True
-    assert norm_id == "23WMD09867"
-    assert f_code == "M"
-    assert role == "FOCS"
-
-    # Valid FOET (G)
-    is_valid, norm_id, f_code, role = validate_student_id("22WGD12345")
-    assert is_valid is True
-    assert norm_id == "22WGD12345"
-    assert f_code == "G"
-    assert role == "FOET"
-
-    # Valid CPUS (P)
-    is_valid, norm_id, f_code, role = validate_student_id("24WPF00001")
-    assert is_valid is True
-    assert norm_id == "24WPF00001"
-    assert f_code == "P"
-    assert role == "CPUS"
+@pytest.mark.parametrize(
+    "raw,norm_id,f_code,role",
+    [
+        ("  23wmd09867  ", "23WMD09867", "M", "FOCS"),
+        ("22WGD12345", "22WGD12345", "G", "FOET"),
+        ("24WPF00001", "24WPF00001", "P", "CPUS"),
+    ],
+)
+def test_parse_student_id_valid(raw, norm_id, f_code, role):
+    info = parse_student_id(raw)
+    assert info.is_valid is True
+    assert info.student_id == norm_id
+    assert info.faculty_code == f_code
+    assert info.faculty_role == role
 
 
 def test_parse_student_id_branches_and_levels():
@@ -105,16 +97,15 @@ def test_parse_student_id_branches_and_levels():
     assert info_kl.level_role == "Degree"
 
 
-def test_validate_student_id_invalid():
+def test_parse_student_id_invalid():
     # Invalid length/format
-    is_valid, _, _, _ = validate_student_id("invalid_id")
-    assert is_valid is False
+    assert parse_student_id("invalid_id").is_valid is False
 
     # Unknown faculty code
-    is_valid, _, f_code, role = validate_student_id("23WZD09867")
-    assert is_valid is False
-    assert f_code == "Z"
-    assert role is None
+    info = parse_student_id("23WZD09867")
+    assert info.is_valid is False
+    assert info.faculty_code == "Z"
+    assert info.faculty_role is None
 
 
 def test_settings_from_env(monkeypatch):
