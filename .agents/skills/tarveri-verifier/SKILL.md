@@ -405,7 +405,7 @@ flowchart TD
 
 ## 🎛️ Feature Flags & Operational Toggles Specification
 
-TARVeri employs a layered configuration system combining global environment toggles (`.env` / [`Settings`](tarveri/config.py)) and dynamic per-guild settings (`guild_settings` table in SQLite).
+TARVeri employs a layered configuration system combining global environment toggles (`.env` / [`Settings`](../../../tarveri/config.py)) and dynamic per-guild settings (`guild_settings` table in SQLite).
 
 ### 1. Global Feature Flags Matrix
 
@@ -453,7 +453,7 @@ TARClub reads TARVeri's SQLite data directly; there is no HTTP API.
 
 ## 🚨 Operational Incidents & Post-Mortems Registry
 
-For full root cause analyses, recovery timelines, and remediation action items, consult [`docs/incidents-and-postmortems.md`](docs/incidents-and-postmortems.md).
+For full root cause analyses, recovery timelines, and remediation action items, consult [`docs/incidents-and-postmortems.md`](../../../docs/incidents-and-postmortems.md).
 
 ### Incident Log Summary
 
