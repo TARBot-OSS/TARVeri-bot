@@ -243,7 +243,7 @@ class ReconciliationMixin(BaseVerificationMixin):
             # DB value is authoritative; only backfill an empty column
             if has_campus_role and existing_campus_code and not c_code:
                 try:
-                    await self.db.update_verification_details(discord_user_id, campus_code=existing_campus_code)
+                    await self.db.update_verification_profile(discord_user_id, campus_code=existing_campus_code)
                     c_code = existing_campus_code
                 except Exception as exc:
                     logger.warning("Failed updating campus code in reconciliation: %s", exc, exc_info=True)
@@ -279,7 +279,7 @@ class ReconciliationMixin(BaseVerificationMixin):
 
             if has_level_role and existing_level_code and not l_code:
                 try:
-                    await self.db.update_verification_details(discord_user_id, level_code=existing_level_code)
+                    await self.db.update_verification_profile(discord_user_id, level_code=existing_level_code)
                     l_code = existing_level_code
                 except Exception as exc:
                     logger.warning("Failed updating study level code in reconciliation: %s", exc, exc_info=True)

@@ -660,15 +660,15 @@ async def test_database_backfill_legacy_verifications(tmp_path):
         assert det102 is not None
         assert det102["campus_code"] == "W"
 
-        # Test manual update_verification_details
-        res = await db.update_verification_details(101, campus_code="P", level_code="R")
+        # Test manual update_verification_profile
+        res = await db.update_verification_profile(101, campus_code="P", level_code="R")
         assert res is True
         updated101 = await db.get_verification_details(101)
         assert updated101["campus_code"] == "P"
         assert updated101["level_code"] == "R"
 
         # Update non-existent returns False
-        assert await db.update_verification_details(99999, campus_code="A") is False
+        assert await db.update_verification_profile(99999, campus_code="A") is False
     finally:
         await db.close()
 
@@ -762,7 +762,7 @@ async def test_database_programme_code(tmp_path):
         assert details["faculty_code"] == "M"
 
         # Update programme_code
-        await db.update_verification_details(123456, programme_code="WMD")
+        await db.update_verification_profile(123456, programme_code="WMD")
         details2 = await db.get_verification_details(123456)
         assert details2["programme_code"] == "WMD"
 
@@ -800,21 +800,6 @@ async def test_database_bounced_emails(tmp_path):
         )
         assert await db.is_email_bounced(e_hash) is True
 
-        # Get details
-        info = await db.get_bounced_email(e_hash)
-        assert info is not None
-        assert info["bounce_code"] == 550
-        assert info["bounce_reason"] == "Mailbox not found"
-
-        # List
-        bounced_list = await db.list_bounced_emails()
-        assert len(bounced_list) == 1
-        assert bounced_list[0]["email_hash"] == e_hash
-
-        # Remove
-        removed = await db.remove_bounced_email(e_hash)
-        assert removed is True
-        assert await db.is_email_bounced(e_hash) is False
     finally:
         await db.close()
 

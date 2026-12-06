@@ -11,6 +11,25 @@ from tarveri.config import now_formatted
 from tarveri.db.base import BaseRepoMixin
 
 
+def _row_to_mass_action(row: Any) -> dict[str, Any]:
+    """Maps a pending_mass_actions row (standard column order) to a dict with decoded user_ids."""
+    try:
+        uids = json.loads(row[3])
+    except Exception:
+        uids = []
+    return {
+        "action_id": row[0],
+        "guild_id": row[1],
+        "action_type": row[2],
+        "user_ids": uids,
+        "reason": row[4],
+        "created_at": row[5],
+        "status": row[6],
+        "decided_by_id": row[7],
+        "decided_at": row[8],
+    }
+
+
 class MassActionRepoMixin(BaseRepoMixin):
     async def create_pending_mass_action(
         self,
@@ -47,23 +66,7 @@ class MassActionRepoMixin(BaseRepoMixin):
             (action_id,),
         )
         row = await cursor.fetchone()
-        if not row:
-            return None
-        try:
-            uids = json.loads(row[3])
-        except Exception:
-            uids = []
-        return {
-            "action_id": row[0],
-            "guild_id": row[1],
-            "action_type": row[2],
-            "user_ids": uids,
-            "reason": row[4],
-            "created_at": row[5],
-            "status": row[6],
-            "decided_by_id": row[7],
-            "decided_at": row[8],
-        }
+        return _row_to_mass_action(row) if row else None
 
     async def get_active_pending_mass_action_for_guild(
         self,
@@ -81,23 +84,7 @@ class MassActionRepoMixin(BaseRepoMixin):
             (int(guild_id), action_type, action_type),
         )
         row = await cursor.fetchone()
-        if not row:
-            return None
-        try:
-            uids = json.loads(row[3])
-        except Exception:
-            uids = []
-        return {
-            "action_id": row[0],
-            "guild_id": row[1],
-            "action_type": row[2],
-            "user_ids": uids,
-            "reason": row[4],
-            "created_at": row[5],
-            "status": row[6],
-            "decided_by_id": row[7],
-            "decided_at": row[8],
-        }
+        return _row_to_mass_action(row) if row else None
 
     async def update_pending_mass_action_status(
         self,
@@ -147,27 +134,7 @@ class MassActionRepoMixin(BaseRepoMixin):
         params.append(limit)
 
         cursor = await self._conn.execute(query, tuple(params))
-        rows = await cursor.fetchall()
-        result = []
-        for row in rows:
-            try:
-                uids = json.loads(row[3])
-            except Exception:
-                uids = []
-            result.append(
-                {
-                    "action_id": row[0],
-                    "guild_id": row[1],
-                    "action_type": row[2],
-                    "user_ids": uids,
-                    "reason": row[4],
-                    "created_at": row[5],
-                    "status": row[6],
-                    "decided_by_id": row[7],
-                    "decided_at": row[8],
-                }
-            )
-        return result
+        return [_row_to_mass_action(row) for row in await cursor.fetchall()]
 
     async def record_bounced_email(
         self,
@@ -201,51 +168,3 @@ class MassActionRepoMixin(BaseRepoMixin):
             (email_hash,),
         )
         return (await cursor.fetchone()) is not None
-
-    async def get_bounced_email(self, email_hash: str) -> dict[str, Any] | None:
-        """Retrieves details of a bounced email."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        cursor = await self._conn.execute(
-            "SELECT email_hash, email_encrypted, bounce_code, bounce_reason, detected_at FROM bounced_emails WHERE email_hash = ?;",
-            (email_hash,),
-        )
-        row = await cursor.fetchone()
-        if not row:
-            return None
-        return {
-            "email_hash": row[0],
-            "email_encrypted": row[1],
-            "bounce_code": row[2],
-            "bounce_reason": row[3],
-            "detected_at": row[4],
-        }
-
-    async def list_bounced_emails(self, limit: int = 100) -> list[dict[str, Any]]:
-        """Lists recently detected bounced emails."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        cursor = await self._conn.execute(
-            "SELECT email_hash, email_encrypted, bounce_code, bounce_reason, detected_at FROM bounced_emails ORDER BY id DESC LIMIT ?;",
-            (limit,),
-        )
-        rows = await cursor.fetchall()
-        return [
-            {
-                "email_hash": r[0],
-                "email_encrypted": r[1],
-                "bounce_code": r[2],
-                "bounce_reason": r[3],
-                "detected_at": r[4],
-            }
-            for r in rows
-        ]
-
-    async def remove_bounced_email(self, email_hash: str) -> bool:
-        """Removes an email from the bounced email registry."""
-        async with self.transaction() as conn:
-            cursor = await conn.execute(
-                "DELETE FROM bounced_emails WHERE email_hash = ?;",
-                (email_hash,),
-            )
-            return cursor.rowcount > 0

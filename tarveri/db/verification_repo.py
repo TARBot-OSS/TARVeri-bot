@@ -128,53 +128,6 @@ class VerificationRepoMixin(BaseRepoMixin):
             total_backfilled += cursor2.rowcount
             return total_backfilled
 
-    async def update_verification_details(
-        self,
-        discord_user_id: int,
-        campus_code: str | None = None,
-        level_code: str | None = None,
-        card_expiry_date: str | None = None,
-        lifecycle_prompt_status: str | None = None,
-        last_lifecycle_prompt_at: str | None = None,
-        student_email_encrypted: str | None = None,
-        student_email_hash: str | None = None,
-        programme_code: str | None = None,
-    ) -> bool:
-        """Updates optional fields for an existing verified student."""
-        updates: list[str] = []
-        params: list[Any] = []
-        if campus_code is not None:
-            updates.append("campus_code = ?")
-            params.append(campus_code)
-        if level_code is not None:
-            updates.append("level_code = ?")
-            params.append(level_code)
-        if card_expiry_date is not None:
-            updates.append("card_expiry_date = ?")
-            params.append(card_expiry_date)
-        if lifecycle_prompt_status is not None:
-            updates.append("lifecycle_prompt_status = ?")
-            params.append(lifecycle_prompt_status)
-        if last_lifecycle_prompt_at is not None:
-            updates.append("last_lifecycle_prompt_at = ?")
-            params.append(last_lifecycle_prompt_at)
-        if student_email_encrypted is not None:
-            updates.append("student_email_encrypted = ?")
-            params.append(student_email_encrypted)
-        if student_email_hash is not None:
-            updates.append("student_email_hash = ?")
-            params.append(student_email_hash)
-        if programme_code is not None:
-            updates.append("programme_code = ?")
-            params.append(programme_code)
-        if not updates:
-            return False
-        params.append(discord_user_id)
-        sql = f"UPDATE verifications SET {', '.join(updates)} WHERE discord_user_id = ?"
-        async with self.transaction() as conn:
-            cursor = await conn.execute(sql, tuple(params))
-            return cursor.rowcount > 0
-
     async def record_academic_transition(
         self,
         discord_user_id: int,

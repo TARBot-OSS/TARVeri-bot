@@ -504,7 +504,7 @@ class VerificationService(
                     existing_details and existing_details.get("card_expiry_date")
                 )
                 try:
-                    await self.db.update_verification_details(
+                    await self.db.update_verification_profile(
                         user.id,
                         campus_code=campus_code,
                         level_code=level_code,

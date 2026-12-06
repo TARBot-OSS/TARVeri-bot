@@ -11,6 +11,31 @@ from tarveri.db.base import BaseRepoMixin
 
 
 class GuildSettingsRepoMixin(BaseRepoMixin):
+    async def _upsert_guild_setting(self, guild_id: int, column: str, value: Any) -> None:
+        """Sets one guild_settings column (internal fixed column names only), creating the row if needed."""
+        async with self.transaction() as conn:
+            await conn.execute(
+                f"""INSERT INTO guild_settings (guild_id, {column}, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET
+                       {column} = excluded.{column},
+                       updated_at = excluded.updated_at""",
+                (guild_id, value, now_formatted()),
+            )
+
+    async def _get_guild_flag(self, guild_id: int | Any, column: str) -> bool:
+        """Reads a 0/1 guild_settings flag; False when unset or the guild ID is invalid."""
+        if not self._conn:
+            raise RuntimeError("Database connection is not open.")
+        if not isinstance(guild_id, int):
+            try:
+                guild_id = int(guild_id)
+            except (ValueError, TypeError):
+                return False
+        cursor = await self._conn.execute(f"SELECT {column} FROM guild_settings WHERE guild_id = ?", (guild_id,))
+        row = await cursor.fetchone()
+        return bool(row and row[0])
+
     async def get_guild_settings(
         self, guild_id: int
     ) -> tuple[int | None, int | None, str | None, int | None, str | None, int, int, int] | None:
@@ -26,21 +51,7 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
 
     async def is_guild_email_verification_enabled(self, guild_id: int | Any) -> bool:
         """Checks if student email OTP verification is mandated for the specified guild (default: False / opt-out)."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        if not isinstance(guild_id, int):
-            try:
-                guild_id = int(guild_id)
-            except (ValueError, TypeError):
-                return False
-        cursor = await self._conn.execute(
-            "SELECT require_email_verification FROM guild_settings WHERE guild_id = ?",
-            (guild_id,),
-        )
-        row = await cursor.fetchone()
-        if not row or row[0] is None:
-            return False
-        return bool(row[0])
+        return await self._get_guild_flag(guild_id, "require_email_verification")
 
     async def set_guild_email_verification(self, guild_id: int | Any, enabled: bool) -> None:
         """Sets the per-guild email verification requirement (opt-in = True, opt-out = False)."""
@@ -49,35 +60,11 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
                 guild_id = int(guild_id)
             except (ValueError, TypeError):
                 return
-        ts = now_formatted()
-        val = 1 if enabled else 0
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, require_email_verification, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       require_email_verification = excluded.require_email_verification,
-                       updated_at = excluded.updated_at""",
-                (guild_id, val, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "require_email_verification", 1 if enabled else 0)
 
     async def is_guild_email_enforcement_enabled(self, guild_id: int | Any) -> bool:
         """Checks if retroactive role removal for non-email-verified members is enforced for this guild (default: False)."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        if not isinstance(guild_id, int):
-            try:
-                guild_id = int(guild_id)
-            except (ValueError, TypeError):
-                return False
-        cursor = await self._conn.execute(
-            "SELECT COALESCE(enforce_email_verification, 0) FROM guild_settings WHERE guild_id = ?",
-            (guild_id,),
-        )
-        row = await cursor.fetchone()
-        if not row or row[0] is None:
-            return False
-        return bool(row[0])
+        return await self._get_guild_flag(guild_id, "enforce_email_verification")
 
     async def set_guild_email_enforcement(self, guild_id: int | Any, enabled: bool) -> None:
         """Sets whether retroactive role removal for non-email-verified members is enforced (True or False)."""
@@ -86,35 +73,11 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
                 guild_id = int(guild_id)
             except (ValueError, TypeError):
                 return
-        ts = now_formatted()
-        val = 1 if enabled else 0
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, enforce_email_verification, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       enforce_email_verification = excluded.enforce_email_verification,
-                       updated_at = excluded.updated_at""",
-                (guild_id, val, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "enforce_email_verification", 1 if enabled else 0)
 
     async def is_guild_src_roles_enabled(self, guild_id: int | Any) -> bool:
         """Checks if faculty SRC role management is explicitly enabled for the specified guild (default: False / opt-out)."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        if not isinstance(guild_id, int):
-            try:
-                guild_id = int(guild_id)
-            except (ValueError, TypeError):
-                return False
-        cursor = await self._conn.execute(
-            "SELECT enable_src_roles FROM guild_settings WHERE guild_id = ?",
-            (guild_id,),
-        )
-        row = await cursor.fetchone()
-        if not row or row[0] is None:
-            return False
-        return bool(row[0])
+        return await self._get_guild_flag(guild_id, "enable_src_roles")
 
     async def set_guild_src_roles_enabled(self, guild_id: int | Any, enabled: bool) -> None:
         """Enables or disables faculty SRC role management for a guild."""
@@ -123,17 +86,7 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
                 guild_id = int(guild_id)
             except (ValueError, TypeError):
                 return
-        val = 1 if enabled else 0
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, enable_src_roles, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       enable_src_roles = excluded.enable_src_roles,
-                       updated_at = excluded.updated_at""",
-                (guild_id, val, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "enable_src_roles", 1 if enabled else 0)
 
     async def get_email_verification_stats(self, guild_id: int | Any = None) -> dict[str, Any]:
         """
@@ -172,70 +125,25 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
 
     async def set_guild_welcome_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Sets or clears the welcome channel ID for a guild."""
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, welcome_channel_id, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       welcome_channel_id = excluded.welcome_channel_id,
-                       updated_at = excluded.updated_at""",
-                (guild_id, channel_id, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "welcome_channel_id", channel_id)
 
     async def set_guild_help_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Sets or clears the help channel ID for a guild."""
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, help_channel_id, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       help_channel_id = excluded.help_channel_id,
-                       updated_at = excluded.updated_at""",
-                (guild_id, channel_id, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "help_channel_id", channel_id)
 
     async def set_guild_guest_role(self, guild_id: int, guest_role_name: str | None) -> None:
         """Sets or clears the custom guest role name for a guild (defaults to 'Guest' if None)."""
-        ts = now_formatted()
         role_to_set = guest_role_name.strip() if guest_role_name else "Guest"
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, guest_role_name, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       guest_role_name = excluded.guest_role_name,
-                       updated_at = excluded.updated_at""",
-                (guild_id, role_to_set, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "guest_role_name", role_to_set)
 
     async def set_guild_review_channel(self, guild_id: int, channel_id: int | None) -> None:
         """Sets or clears the designated parent review channel for private guest threads."""
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, review_channel_id, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       review_channel_id = excluded.review_channel_id,
-                       updated_at = excluded.updated_at""",
-                (guild_id, channel_id, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "review_channel_id", channel_id)
 
     async def set_guild_admin_role(self, guild_id: int, admin_role_name: str | None) -> None:
         """Sets or clears the custom admin role name for a guild."""
-        ts = now_formatted()
         role_to_set = admin_role_name.strip() if admin_role_name else None
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, admin_role_name, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       admin_role_name = excluded.admin_role_name,
-                       updated_at = excluded.updated_at""",
-                (guild_id, role_to_set, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "admin_role_name", role_to_set)
 
     async def load_admin_role_ids(self) -> None:
         """Loads every guild's trusted admin role ID into `self.admin_role_ids` (NULL rows are skipped)."""
@@ -249,16 +157,7 @@ class GuildSettingsRepoMixin(BaseRepoMixin):
     async def set_guild_admin_role_id(self, guild_id: int, role_id: int | None) -> None:
         """Stores the trusted admin role ID for a guild. None or 0 means no trusted role (permission check only)."""
         stored = int(role_id or 0)
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            await conn.execute(
-                """INSERT INTO guild_settings (guild_id, admin_role_id, updated_at)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(guild_id) DO UPDATE SET
-                       admin_role_id = excluded.admin_role_id,
-                       updated_at = excluded.updated_at""",
-                (guild_id, stored, ts),
-            )
+        await self._upsert_guild_setting(guild_id, "admin_role_id", stored)
         self.admin_role_ids[guild_id] = stored
 
     async def clear_stale_channel_setting(self, guild_id: int, channel_type: str) -> bool:
