@@ -4,21 +4,10 @@ Unit tests for TARClub society bridge, pairing token generation, and student eli
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from tarveri.config import generate_society_pairing_token, sign_society_pairing
 from tarveri.database import Database
-
-
-@pytest.fixture
-async def db(tmp_path: Path):
-    db_file = tmp_path / "test_tarveri_bridge.db"
-    database = Database(str(db_file))
-    await database.connect()
-    yield database
-    await database.close()
 
 
 def test_pairing_token_format():
@@ -37,7 +26,6 @@ def test_pairing_token_requires_secret(monkeypatch):
         generate_society_pairing_token(1)
 
 
-@pytest.mark.asyncio
 async def test_society_pairing_crud(db: Database):
     guild_id = 987654321098765432
     token, token_hash = generate_society_pairing_token(guild_id, "s3cret")
@@ -72,7 +60,6 @@ async def test_society_pairing_crud(db: Database):
     assert after_revoke["is_active"] is False
 
 
-@pytest.mark.asyncio
 async def test_student_eligibility_query(db: Database):
     user_id = 888777666555
 

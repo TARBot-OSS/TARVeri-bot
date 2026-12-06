@@ -8,12 +8,10 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
 
 from tarveri.cogs.admin_cog import AdminCog
 from tarveri.cogs.admin_dashboard import AdminDashboardView
 from tarveri.config import get_configured_tz
-from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.uptime_service import (
     UptimeService,
@@ -39,11 +37,7 @@ def test_evaluate_sla_grade():
     assert "Major Outage" in evaluate_sla_grade(92.0)
 
 
-@pytest.mark.asyncio
-async def test_uptime_service_heartbeat_and_startup_clean_restart(tmp_path):
-    db_path = str(tmp_path / "uptime_clean.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_uptime_service_heartbeat_and_startup_clean_restart(db):
 
     # 1. Seed a previous session with a clean shutdown 60s ago
     tz = get_configured_tz()
@@ -77,14 +71,9 @@ async def test_uptime_service_heartbeat_and_startup_clean_restart(tmp_path):
 
     hb = await db.get_uptime_heartbeat()
     assert hb["clean_shutdown_at"] is not None
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_uptime_service_unexpected_downtime_detection(tmp_path):
-    db_path = str(tmp_path / "uptime_crash.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_uptime_service_unexpected_downtime_detection(db):
 
     # 1. Seed a previous session with NO clean shutdown (simulating unexpected crash/power loss 120s ago)
     tz = get_configured_tz()
@@ -111,14 +100,9 @@ async def test_uptime_service_unexpected_downtime_detection(tmp_path):
     assert 115.0 <= ev["duration_seconds"] <= 125.0
 
     await service.stop()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_uptime_service_sla_metrics_calculation(tmp_path):
-    db_path = str(tmp_path / "uptime_sla.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_uptime_service_sla_metrics_calculation(db):
 
     mock_bot = MagicMock()
     mock_bot.latency = 0.042
@@ -154,14 +138,9 @@ async def test_uptime_service_sla_metrics_calculation(tmp_path):
     assert len(metrics["recent_incidents"]) == 1
 
     await service.stop()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_admin_dashboard_uptime_embed_rendering(tmp_path):
-    db_path = str(tmp_path / "uptime_dashboard.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_dashboard_uptime_embed_rendering(db):
 
     mock_bot = MagicMock()
     mock_bot.latency = 0.035
@@ -206,14 +185,9 @@ async def test_admin_dashboard_uptime_embed_rendering(tmp_path):
     interaction.response.edit_message.assert_called_once()
 
     await service.stop()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_admin_uptime_slash_command(tmp_path):
-    db_path = str(tmp_path / "uptime_slash.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_uptime_slash_command(db):
 
     mock_bot = MagicMock()
     mock_bot.latency = 0.020
@@ -247,14 +221,9 @@ async def test_admin_uptime_slash_command(tmp_path):
     assert "TARVeri System Uptime & SLA Performance" in called_embed.title
 
     await service.stop()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_uptime_service_total_and_longest_records(tmp_path):
-    db_path = str(tmp_path / "uptime_records.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_uptime_service_total_and_longest_records(db):
 
     # 1. Pre-seed two completed sessions into service_uptime_sessions
     # Session 1: 1,500s
@@ -322,5 +291,3 @@ async def test_uptime_service_total_and_longest_records(tmp_path):
     agg = await db.get_uptime_sessions_aggregate()
     assert agg["total_sessions"] == 3
     assert agg["longest_uptime_seconds"] >= 10000.0
-
-    await db.close()

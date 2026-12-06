@@ -457,7 +457,6 @@ class EmailService:
         from_email: str,
         from_name: str,
         use_tls: bool,
-        relay_label: str = "SMTP",
     ) -> tuple[bool, str | None]:
         """Asynchronously transmits an email to a specific SMTP endpoint via aiosmtplib."""
         msg = MIMEMultipart("alternative")
@@ -564,7 +563,6 @@ class EmailService:
                     from_email=self.settings.smtp_from_email,
                     from_name=self.settings.smtp_from_name,
                     use_tls=self.settings.smtp_use_tls,
-                    relay_label="Primary SMTP",
                 )
                 if primary_ok:
                     await self._primary_breaker.record_success()
@@ -615,7 +613,6 @@ class EmailService:
             from_email=fallback_from_email,
             from_name=fallback_from_name,
             use_tls=self.settings.smtp_fallback_use_tls,
-            relay_label="Fallback Direct SMTP",
         )
         if fallback_ok:
             logger.info(

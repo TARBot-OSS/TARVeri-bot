@@ -88,43 +88,49 @@ def test_daily_rotating_file_handler(tmp_path):
     logger = logging.getLogger("test_daily_rotator")
     logger.setLevel(logging.INFO)
     logger.addHandler(handler)
+    try:
+        # 1. Log record for 2026-09-10
+        record1 = logging.LogRecord(
+            name="test",
+            level=logging.INFO,
+            pathname="test.py",
+            lineno=1,
+            msg="First daily message",
+            args=(),
+            exc_info=None,
+        )
+        # Fixed timestamp: 2026-09-10 12:00:00 UTC+8 (1789012800)
+        record1.created = 1789012800.0
+        logger.handle(record1)
 
-    # 1. Log record for 2026-09-10
-    record1 = logging.LogRecord(
-        name="test", level=logging.INFO, pathname="test.py", lineno=1, msg="First daily message", args=(), exc_info=None
-    )
-    # Fixed timestamp: 2026-09-10 12:00:00 UTC+8 (1789012800)
-    record1.created = 1789012800.0
-    logger.handle(record1)
+        log_path1 = os.path.join(logs_dir, "testbot-2026-09-10.log")
+        assert os.path.exists(log_path1)
+        with open(log_path1, encoding="utf-8") as f:
+            content = f.read()
+        assert "First daily message" in content
 
-    log_path1 = os.path.join(logs_dir, "testbot-2026-09-10.log")
-    assert os.path.exists(log_path1)
-    with open(log_path1, encoding="utf-8") as f:
-        content = f.read()
-    assert "First daily message" in content
+        # 2. Log record for next day 2026-09-11
+        record2 = logging.LogRecord(
+            name="test",
+            level=logging.INFO,
+            pathname="test.py",
+            lineno=2,
+            msg="Second daily message on next day",
+            args=(),
+            exc_info=None,
+        )
+        # Next day timestamp: 2026-09-11 12:00:00 UTC+8 (1789099200)
+        record2.created = 1789099200.0
+        logger.handle(record2)
 
-    # 2. Log record for next day 2026-09-11
-    record2 = logging.LogRecord(
-        name="test",
-        level=logging.INFO,
-        pathname="test.py",
-        lineno=2,
-        msg="Second daily message on next day",
-        args=(),
-        exc_info=None,
-    )
-    # Next day timestamp: 2026-09-11 12:00:00 UTC+8 (1789099200)
-    record2.created = 1789099200.0
-    logger.handle(record2)
-
-    log_path2 = os.path.join(logs_dir, "testbot-2026-09-11.log")
-    assert os.path.exists(log_path2)
-    with open(log_path2, encoding="utf-8") as f:
-        content2 = f.read()
-    assert "Second daily message on next day" in content2
-
-    handler.close()
-    logger.removeHandler(handler)
+        log_path2 = os.path.join(logs_dir, "testbot-2026-09-11.log")
+        assert os.path.exists(log_path2)
+        with open(log_path2, encoding="utf-8") as f:
+            content2 = f.read()
+        assert "Second daily message on next day" in content2
+    finally:
+        logger.removeHandler(handler)
+        handler.close()
 
 
 def test_archive_old_logs_groups_by_10th_days_and_compresses_tar_gz(tmp_path):
@@ -242,7 +248,6 @@ def test_list_daily_logs_and_archives(tmp_path):
     assert archives[0]["file_count"] == 1
 
 
-@pytest.mark.asyncio
 async def test_log_rotation_service_lifecycle(tmp_path):
     logs_dir = str(tmp_path / "logs")
     os.makedirs(logs_dir, exist_ok=True)
@@ -262,7 +267,6 @@ async def test_log_rotation_service_lifecycle(tmp_path):
     assert not service.is_running
 
 
-@pytest.mark.asyncio
 async def test_admin_logs_command(tmp_path):
     bot = MagicMock()
     bot.settings = Settings(

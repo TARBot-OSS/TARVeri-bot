@@ -357,8 +357,12 @@ class AdminStatusCommands:
         action_val = action.value if hasattr(action, "value") else str(action)
 
         if action_val == "create":
-            backup_path = await self.db.create_backup()
-            max_b = getattr(self.bot, "settings", None) and self.bot.settings.max_backups or 10
+            settings = getattr(self.bot, "settings", None)
+            backup_dir = getattr(settings, "backup_dir", None)
+            backup_path = await self.db.create_backup(
+                backup_dir=backup_dir if isinstance(backup_dir, str) else "backups"
+            )
+            max_b = settings and settings.max_backups or 10
             await interaction.followup.send(
                 f"✅ **Database backup created successfully.**\n"
                 f"• Snapshot file: `{backup_path}`\n"

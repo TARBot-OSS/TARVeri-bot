@@ -59,7 +59,6 @@ def test_search_ranks_filters_members_and_skips_bad_ciphertext():
     assert matches[0].name == "tanweiming"
 
 
-@pytest.mark.asyncio
 async def test_get_email_verified_students_only_returns_rows_with_email(tmp_path):
     db = Database(str(tmp_path / "search.db"))
     await db.connect()
@@ -78,7 +77,6 @@ async def test_get_email_verified_students_only_returns_rows_with_email(tmp_path
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_name_search_modal_lists_matches_for_this_server_only():
     key = Fernet.generate_key().decode()
     email_service = SimpleNamespace(
@@ -120,7 +118,6 @@ async def test_name_search_modal_lists_matches_for_this_server_only():
     db.log.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_name_search_modal_chunks_guild_before_reading_members():
     db = MagicMock()
     db.get_email_verified_students = AsyncMock(return_value=[])

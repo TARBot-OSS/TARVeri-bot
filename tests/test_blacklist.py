@@ -26,7 +26,6 @@ def secret_key():
     return "test_secret_key_12345"
 
 
-@pytest.mark.asyncio
 async def test_database_blacklist_crud(in_memory_db, secret_key):
     guild_id_1 = 111111111111111111
     guild_id_2 = 222222222222222222
@@ -110,7 +109,6 @@ async def test_database_blacklist_crud(in_memory_db, secret_key):
     assert await in_memory_db.count_guild_blacklist(guild_id_1) == 0
 
 
-@pytest.mark.asyncio
 async def test_verification_service_blacklist_flow(in_memory_db, secret_key):
     bot = MagicMock(spec=discord.Client)
     rate_limiter = RateLimiter(max_attempts=5, window_seconds=60)
@@ -197,8 +195,7 @@ async def test_verification_service_blacklist_flow(in_memory_db, secret_key):
     assert user.remove_roles.called
 
 
-@pytest.mark.asyncio
-async def test_guest_service_blacklist_enforcement(in_memory_db, secret_key):
+async def test_guest_service_blacklist_enforcement(in_memory_db):
     bot = MagicMock(spec=discord.Client)
     rate_limiter = RateLimiter(max_attempts=5, window_seconds=60)
     guest_service = GuestService(bot=bot, db=in_memory_db, rate_limiter=rate_limiter)
@@ -236,7 +233,6 @@ async def test_guest_service_blacklist_enforcement(in_memory_db, secret_key):
     assert "⛔ You are blacklisted from requesting guest access" in tkt_msg
 
 
-@pytest.mark.asyncio
 async def test_admin_cog_blacklist_commands(in_memory_db, secret_key):
     bot = MagicMock(spec=discord.Client)
     rate_limiter = RateLimiter(max_attempts=5, window_seconds=60)
@@ -308,7 +304,6 @@ async def test_admin_cog_blacklist_commands(in_memory_db, secret_key):
     assert "Cleared **2** blacklist entries" in interaction.followup.send.call_args[0][0]
 
 
-@pytest.mark.asyncio
 async def test_tarveri_log_channel_creation_and_alerts(in_memory_db, secret_key):
     bot = MagicMock(spec=discord.Client)
     rate_limiter = RateLimiter(max_attempts=5, window_seconds=60)
@@ -374,7 +369,6 @@ async def test_tarveri_log_channel_creation_and_alerts(in_memory_db, secret_key)
     log_channel.send.assert_called_with(embed=alert_embed)
 
 
-@pytest.mark.asyncio
 async def test_blacklist_member_join_alert(in_memory_db, secret_key):
     from tarveri.cogs.verification_cog import VerificationCog
 
@@ -423,7 +417,6 @@ async def test_blacklist_member_join_alert(in_memory_db, secret_key):
     assert "Server raider" in [f.value for f in embed.fields if f.name == "📝 Reason"][0]
 
 
-@pytest.mark.asyncio
 async def test_student_id_blacklist_normalizes_like_verification(in_memory_db, secret_key):
     """Full-width, zero-width and dashed IDs must hash to the same value verification uses."""
     bot = MagicMock(spec=discord.Client)
@@ -448,7 +441,6 @@ async def test_student_id_blacklist_normalizes_like_verification(in_memory_db, s
     assert (await in_memory_db.is_blacklisted(guild.id, student_id_hash=canonical_hash))[0] is False
 
 
-@pytest.mark.asyncio
 async def test_blacklist_check_fails_closed_on_db_error(in_memory_db, secret_key, monkeypatch):
     """A failing blacklist lookup must block the role grant, not bypass the blacklist."""
     bot = MagicMock(spec=discord.Client)

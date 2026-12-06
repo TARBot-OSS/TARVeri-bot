@@ -353,7 +353,10 @@ class ConsoleService(ConsoleCore):
         subfolder = args[0] if args else "daily"
         self.write_output(f"[INFO] Creating point-in-time database snapshot in backups/{subfolder}...")
         try:
-            path = await self.db.create_backup(subfolder=subfolder)
+            backup_dir = getattr(self.settings, "backup_dir", None)
+            path = await self.db.create_backup(
+                backup_dir=backup_dir if isinstance(backup_dir, str) else "backups", subfolder=subfolder
+            )
             self.write_output(f"[SUCCESS] Database backup saved to: {path}")
         except Exception as e:
             self.write_output(f"[ERROR] Database backup failed: {e}")

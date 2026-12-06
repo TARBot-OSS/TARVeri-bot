@@ -2,7 +2,6 @@ import sqlite3
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
-import pytest
 
 from tarveri.config import hash_student_id, parse_student_id
 from tarveri.database import Database
@@ -10,7 +9,6 @@ from tarveri.rate_limiter import RateLimiter
 from tarveri.services.verification_service import RoleSyncResult, VerificationService
 
 
-@pytest.mark.asyncio
 async def test_format_role_summary():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -32,11 +30,8 @@ async def test_format_role_summary():
     assert "Server D" in summary
 
 
-@pytest.mark.asyncio
-async def test_perform_verification_invalid_format(tmp_path):
+async def test_perform_verification_invalid_format(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "service_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret", rate_limiter)
 
@@ -47,14 +42,9 @@ async def test_perform_verification_invalid_format(tmp_path):
     response = await service.perform_verification(user, "invalid_id")
     assert "Invalid student ID format" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_duplicate_id(tmp_path):
+async def test_perform_verification_duplicate_id(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "duplicate_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     secret = "secret_123"
     service = VerificationService(bot, db, secret, rate_limiter)
@@ -73,10 +63,7 @@ async def test_perform_verification_duplicate_id(tmp_path):
     response = await service.perform_verification(second_user, student_id)
     assert "already been used to verify a different Discord account" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_perform_verification_already_verified_resync(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -118,11 +105,8 @@ async def test_perform_verification_already_verified_resync(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_perform_verification_rate_limited(tmp_path):
+async def test_perform_verification_rate_limited(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "ratelimit_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter(max_attempts=1, window_seconds=60)
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -137,14 +121,9 @@ async def test_perform_verification_rate_limited(tmp_path):
     response = await service.perform_verification(user, "23WMD09867")
     assert "too many verification attempts" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_unknown_faculty_code(tmp_path):
+async def test_perform_verification_unknown_faculty_code(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "unknown_faculty_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -156,14 +135,9 @@ async def test_perform_verification_unknown_faculty_code(tmp_path):
     response = await service.perform_verification(user, "23WZD09867")
     assert "Student ID does not match any known faculty" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_account_already_verified_academic_transition(tmp_path):
+async def test_perform_verification_account_already_verified_academic_transition(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "different_id_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     secret = "secret_123"
     service = VerificationService(bot, db, secret, rate_limiter)
@@ -201,15 +175,10 @@ async def test_perform_verification_account_already_verified_academic_transition
     response2 = await service.perform_verification(user2, "23WMR11111")
     assert "already been used to verify a different Discord account" in response2
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_no_mutual_guilds(tmp_path):
+async def test_perform_verification_no_mutual_guilds(db):
     bot = MagicMock()
     bot.guilds = []
-    db = Database(str(tmp_path / "no_guilds_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -220,10 +189,7 @@ async def test_perform_verification_no_mutual_guilds(tmp_path):
     response = await service.perform_verification(user, "23WMD09867")
     assert "couldn't find you in any server" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_perform_verification_role_creation_and_assignment_success(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -304,7 +270,6 @@ async def test_perform_verification_role_creation_and_assignment_success(tmp_pat
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_role_create_missing_manage_roles_permission(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -339,7 +304,6 @@ async def test_perform_verification_role_create_missing_manage_roles_permission(
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_database_collision_rollback(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -389,7 +353,6 @@ async def test_perform_verification_database_collision_rollback(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_restores_missing_faculty_role(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -442,7 +405,6 @@ async def test_reconcile_verified_members_restores_missing_faculty_role(tmp_path
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_backfill_branch_roles_migration(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -501,7 +463,7 @@ async def test_backfill_branch_roles_migration(tmp_path):
     await db.close()
 
 
-def test_diagnose_guild_permissions_hierarchy_and_permissions(tmp_path):
+def test_diagnose_guild_permissions_hierarchy_and_permissions():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -588,7 +550,6 @@ def test_diagnose_guild_permissions_thread_permissions():
     assert warnings == []
 
 
-@pytest.mark.asyncio
 async def test_find_faculty_role_multi_tier_matching():
     bot = MagicMock()
     db = MagicMock()
@@ -647,7 +608,6 @@ async def test_find_faculty_role_multi_tier_matching():
     assert await service.find_faculty_role(guild, "FOET") == r7
 
 
-@pytest.mark.asyncio
 async def test_find_faculty_role_live_fetch_roles_fallback():
     bot = MagicMock()
     db = MagicMock()
@@ -669,7 +629,6 @@ async def test_find_faculty_role_live_fetch_roles_fallback():
     guild.fetch_roles.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_role(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -734,7 +693,6 @@ async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_ro
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_migrates_members_and_deletes_redundant_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -859,7 +817,6 @@ async def test_reconcile_duplicate_roles_migrates_members_and_deletes_redundant_
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_preserves_admin_created_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -912,7 +869,6 @@ async def test_reconcile_duplicate_roles_preserves_admin_created_roles(tmp_path)
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_handles_hierarchy_and_forbidden_gracefully(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -964,7 +920,6 @@ async def test_reconcile_duplicate_roles_handles_hierarchy_and_forbidden_gracefu
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1020,7 +975,6 @@ async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_restore_src_roles_creates_all_8_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1081,7 +1035,6 @@ async def test_restore_src_roles_creates_all_8_roles(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_when_student_already_has_target_faculty_role(tmp_path):
     """
     Ensures that when a student manually self-assigned their target faculty role in Discord,
@@ -1178,7 +1131,6 @@ async def test_perform_verification_when_student_already_has_target_faculty_role
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_when_student_has_conflicting_faculty_role(tmp_path):
     """
     Ensures that when a student manually self-assigned the WRONG faculty role (e.g. FAFB),
@@ -1266,7 +1218,6 @@ async def test_perform_verification_when_student_has_conflicting_faculty_role(tm
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_cpus_faculty_and_foundation_level_domain_isolation():
     """Verifies that CPUS (faculty) and Foundation (study level) roles never match or collide."""
     bot = MagicMock()
@@ -1303,7 +1254,6 @@ async def test_cpus_faculty_and_foundation_level_domain_isolation():
     assert service._match_study_level_role_in_list([role_foundation_studies], "Foundation") == role_foundation_studies
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_does_not_delete_foundation_when_cpus_exists(tmp_path):
     """Verifies that self-healing deduplication treats CPUS and Foundation as separate categories and never deletes either."""
     bot = MagicMock()
@@ -1356,7 +1306,6 @@ async def test_reconcile_duplicate_roles_does_not_delete_foundation_when_cpus_ex
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_for_cpus_and_foundation_students(tmp_path):
     """Verifies that self-healing role sync maintains both CPUS faculty and Foundation level roles simultaneously."""
     bot = MagicMock()
@@ -1438,11 +1387,8 @@ async def test_reconcile_verified_members_for_cpus_and_foundation_students(tmp_p
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_unverify_member_cross_server(tmp_path):
+async def test_unverify_member_cross_server(db):
     """Unverify member removes faculty, campus, level, and alumni roles across all mutual guilds."""
-    db = Database(str(tmp_path / "unverify_cross_server.db"))
-    await db.connect()
 
     bot = MagicMock()
     rate_limiter = RateLimiter()
@@ -1514,10 +1460,8 @@ async def test_unverify_member_cross_server(tmp_path):
 
     # DB record is gone
     assert await db.get_verification_by_user(user_id) is None
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     """
     Tier 1 (Non-email verified):
@@ -1607,7 +1551,6 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_path):
     """
     Self-healing:
@@ -1745,7 +1688,6 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_circuit_breaker_tripped(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1807,7 +1749,6 @@ async def test_mass_revocation_circuit_breaker_tripped(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_execution_and_rejection(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1893,7 +1834,6 @@ async def test_mass_revocation_execution_and_rejection(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_member_lookup_skips_rest_call_for_chunked_guilds():
     bot = MagicMock()
     service = VerificationService(bot, MagicMock(), "secret", RateLimiter())
@@ -1917,7 +1857,6 @@ async def test_member_lookup_skips_rest_call_for_chunked_guilds():
     chunked.fetch_member.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_transition_preserves_email_attestation_and_reports_sync_notices(tmp_path):
     bot = MagicMock()
     db = Database(str(tmp_path / "transition_email.db"))
@@ -1952,7 +1891,6 @@ async def test_transition_preserves_email_attestation_and_reports_sync_notices(t
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_transition_persists_newly_attested_email(tmp_path):
     db = Database(str(tmp_path / "transition_new_email.db"))
     await db.connect()
@@ -1975,7 +1913,6 @@ async def test_transition_persists_newly_attested_email(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_transition_collision_rolls_back_transition_row(tmp_path):
     db = Database(str(tmp_path / "transition_collision.db"))
     await db.connect()
@@ -2021,7 +1958,6 @@ def _mass_guild(guild_id: int, member_ids: list[int], manage_roles: bool = True)
     return guild, members
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_state_machine_guards(tmp_path):
     import asyncio
 
@@ -2063,7 +1999,6 @@ async def test_mass_revocation_state_machine_guards(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_rechecks_members_before_stripping(tmp_path):
     db = Database(str(tmp_path / "mass_recheck.db"))
     await db.connect()
@@ -2113,7 +2048,6 @@ def _bot_guild(gid=4242):
     return guild
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_keeps_duplicate_when_migration_fails(tmp_path):
     guild = _bot_guild()
     primary, dup = _role("FOCS", 1001, 15), _role("focs", 1002, 2)
@@ -2137,8 +2071,7 @@ async def test_reconcile_duplicate_roles_keeps_duplicate_when_migration_fails(tm
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_rollback_assigned_roles_matches_exact_names_only(tmp_path):
+async def test_rollback_assigned_roles_matches_exact_names_only():
     guild = _bot_guild()
     focs, cs, kl = _role("FOCS"), _role("CS"), _role("KL Main Campus")
     member = MagicMock(spec=discord.Member)
@@ -2158,7 +2091,6 @@ async def test_rollback_assigned_roles_matches_exact_names_only(tmp_path):
     assert cs not in removed
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_rolls_back_on_generic_db_error(tmp_path):
     db = Database(str(tmp_path / "generic_db_err.db"))
     await db.connect()
@@ -2179,7 +2111,6 @@ async def test_perform_verification_rolls_back_on_generic_db_error(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_same_id_reverification_preserves_extended_card_expiry(tmp_path):
     db = Database(str(tmp_path / "keep_expiry.db"))
     await db.connect()
@@ -2198,7 +2129,6 @@ async def test_same_id_reverification_preserves_extended_card_expiry(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_keeps_db_campus_code(tmp_path):
     guild = _bot_guild()
     focs, pahang = _role("FOCS", position=10), _role("Pahang Branch", position=8)
@@ -2227,8 +2157,7 @@ def test_pre_u_student_alias_never_matches_cpus_faculty():
         assert VerificationService._match_faculty_role_in_list([_role(name)], "CPUS") is None
 
 
-@pytest.mark.asyncio
-async def test_strip_all_roles_includes_configured_guest_role(tmp_path):
+async def test_strip_all_roles_includes_configured_guest_role():
     guild = _bot_guild()
     custom_guest = _role("Campus Friends", position=3)
     member = MagicMock(spec=discord.Member)
@@ -2241,7 +2170,6 @@ async def test_strip_all_roles_includes_configured_guest_role(tmp_path):
     assert "Campus Friends" in removed
 
 
-@pytest.mark.asyncio
 async def test_backfill_branch_roles_uses_level_for_programme_code(tmp_path):
     db = Database(str(tmp_path / "backfill_level.db"))
     await db.connect()

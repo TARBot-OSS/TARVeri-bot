@@ -12,7 +12,6 @@ from tarveri.database import Database
 from tarveri.services.card_service import CardService
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_verified_student(tmp_path):
     db = Database(str(tmp_path / "card_test_student.db"))
     await db.connect()
@@ -55,7 +54,6 @@ async def test_card_data_generation_verified_student(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_branch_campus_and_level_from_roles(tmp_path):
     db = Database(str(tmp_path / "card_test_branch.db"))
     await db.connect()
@@ -94,7 +92,6 @@ async def test_card_data_generation_branch_campus_and_level_from_roles(tmp_path)
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_approved_guest(tmp_path):
     db = Database(str(tmp_path / "card_test_guest.db"))
     await db.connect()
@@ -137,7 +134,6 @@ async def test_card_data_generation_approved_guest(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_badges_admin_booster_veteran_voucher(tmp_path):
     db = Database(str(tmp_path / "card_test_badges.db"))
     await db.connect()
@@ -178,7 +174,6 @@ async def test_card_data_badges_admin_booster_veteran_voucher(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
     db = Database(str(tmp_path / "card_test_render.db"))
     await db.connect()
@@ -217,7 +212,6 @@ async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_cog_slash_and_context_menu(tmp_path):
     db = Database(str(tmp_path / "card_cog_test.db"))
     await db.connect()
@@ -286,7 +280,6 @@ def _card_role(role_id, name, *, admin=False):
     return r
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "captured_id, held_role, expect_staff",
     [

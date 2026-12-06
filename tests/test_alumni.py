@@ -16,7 +16,6 @@ from tarveri.services.card_service import CardService
 from tarveri.services.verification_service import VerificationService
 
 
-@pytest.mark.asyncio
 async def test_database_alumni_crud_and_counts(tmp_path):
     db = Database(str(tmp_path / "alumni_test.db"))
     await db.connect()
@@ -54,7 +53,6 @@ async def test_database_alumni_crud_and_counts(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_verification_service_claim_and_revoke_alumni(tmp_path):
     db = Database(str(tmp_path / "alumni_service_test.db"))
     await db.connect()
@@ -138,7 +136,6 @@ async def test_verification_service_claim_and_revoke_alumni(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_alumni_members(tmp_path):
     db = Database(str(tmp_path / "reconcile_alumni_test.db"))
     await db.connect()
@@ -193,7 +190,6 @@ async def test_reconcile_alumni_members(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_service_alumni_badge_and_cohort(tmp_path):
     db = Database(str(tmp_path / "card_alumni_test.db"))
     await db.connect()
@@ -234,7 +230,6 @@ async def test_card_service_alumni_badge_and_cohort(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_graduate_slash_command_and_modal(tmp_path):
     db = Database(str(tmp_path / "graduate_slash_test.db"))
     await db.connect()
@@ -293,7 +288,6 @@ async def test_graduate_slash_command_and_modal(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_admin_alumni_revoke_command(tmp_path):
     db = Database(str(tmp_path / "admin_alumni_revoke_test.db"))
     await db.connect()
@@ -343,7 +337,6 @@ async def test_admin_alumni_revoke_command(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_existing_alumni_role_discovery_and_reuse(tmp_path):
     """
     Verifies that if a guild already has an existing alumni role named 'Alumni', '[TARUMT] Alumni',
@@ -434,7 +427,6 @@ def _alumni_guild(user_id: int):
     return guild, member
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("policy", ["blacklist", "email_enforced"])
 async def test_alumni_role_respects_blacklist_and_email_enforcement(tmp_path, policy):
     db = Database(str(tmp_path / "alumni_policy.db"))
@@ -463,7 +455,6 @@ async def test_alumni_role_respects_blacklist_and_email_enforcement(tmp_path, po
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_alumni_role_allowed_when_email_required_but_not_enforced(tmp_path):
     db = Database(str(tmp_path / "alumni_policy_ok.db"))
     await db.connect()
@@ -483,7 +474,6 @@ async def test_alumni_role_allowed_when_email_required_but_not_enforced(tmp_path
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_revoke_alumni_status_accepts_plain_discord_object(tmp_path):
     db = Database(str(tmp_path / "alumni_object.db"))
     await db.connect()

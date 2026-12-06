@@ -13,7 +13,6 @@ from tarveri.utils import (
 )
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_interaction():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -22,7 +21,6 @@ async def test_delete_after_delay_interaction():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_message():
     message = MagicMock(spec=discord.Message)
     message.delete = AsyncMock()
@@ -31,7 +29,6 @@ async def test_delete_after_delay_message():
     message.delete.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_schedule_ttl_delete_task():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -42,7 +39,6 @@ async def test_schedule_ttl_delete_task():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_not_found_handled():
     # If the message is already deleted by user, it raises NotFound
     message = MagicMock(spec=discord.Message)
@@ -53,7 +49,6 @@ async def test_delete_after_delay_not_found_handled():
     message.delete.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_forbidden_handled():
     # Bot lacks manage_messages permission
     interaction = MagicMock(spec=discord.Interaction)
@@ -64,7 +59,6 @@ async def test_delete_after_delay_forbidden_handled():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_cancellation_handled():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -156,7 +150,6 @@ def test_parse_ticket_seq():
     assert parse_ticket_seq("A10000") is None
 
 
-@pytest.mark.asyncio
 async def test_async_circuit_breaker_lifecycle():
     from tarveri.utils import AsyncCircuitBreaker, CircuitBreakerError
 

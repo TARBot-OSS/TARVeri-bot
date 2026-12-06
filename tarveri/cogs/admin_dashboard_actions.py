@@ -358,7 +358,10 @@ class DashboardActionsMixin:
             await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
             return
         await interaction.response.defer()
-        backup_path = await self.cog.db.create_backup()
+        backup_dir = getattr(getattr(self.cog.bot, "settings", None), "backup_dir", None)
+        backup_path = await self.cog.db.create_backup(
+            backup_dir=backup_dir if isinstance(backup_dir, str) else "backups"
+        )
         embed = await self.build_backup_embed(interaction.guild)
         embed.description = f"✅ **Database snapshot created successfully:** `{backup_path}`"
         await self.update_message(interaction, embed=embed)

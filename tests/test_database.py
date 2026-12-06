@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from contextlib import closing
 
 import aiosqlite
 import pytest
@@ -7,7 +8,6 @@ import pytest
 from tarveri.database import Database
 
 
-@pytest.mark.asyncio
 async def test_database_crud(tmp_path):
     db_file = str(tmp_path / "test.db")
     db = Database(db_file)
@@ -62,7 +62,6 @@ async def test_database_crud(tmp_path):
     assert not db.is_connected
 
 
-@pytest.mark.asyncio
 async def test_database_backup(tmp_path):
     db_file = str(tmp_path / "original.db")
     backup_dir = str(tmp_path / "backups")
@@ -85,7 +84,6 @@ async def test_database_backup(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_backup_rotation(tmp_path):
     from tarveri.database import (
         list_backups,
@@ -161,7 +159,6 @@ async def test_database_backup_rotation(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_restore_from_compressed_archive(tmp_path):
     db_file = str(tmp_path / "restore_arch.db")
     backup_dir = str(tmp_path / "backups_arch")
@@ -198,11 +195,7 @@ async def test_database_restore_from_compressed_archive(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_database_unique_constraints(tmp_path):
-    db_file = str(tmp_path / "test_constraint.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_database_unique_constraints(db):
 
     await db.record_verification(1001, "hash_one", "M")
 
@@ -214,14 +207,8 @@ async def test_database_unique_constraints(tmp_path):
     with pytest.raises((sqlite3.IntegrityError, aiosqlite.IntegrityError)):
         await db.record_verification(1002, "hash_one", "G")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_database_guild_settings(tmp_path):
-    db_file = str(tmp_path / "test_guild_settings.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_database_guild_settings(db):
 
     guild_id = 999111
     # Initially None
@@ -284,14 +271,8 @@ async def test_database_guild_settings(tmp_path):
     assert "email_verified_students" in stats
     assert "guild_opted_in" in stats
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_tickets_reason_giver_and_comments(tmp_path):
-    db_file = str(tmp_path / "test_guest_comments.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_guest_tickets_reason_giver_and_comments(db):
 
     guild_id = 112233
     applicant_id = 5555
@@ -362,10 +343,7 @@ async def test_guest_tickets_reason_giver_and_comments(tmp_path):
     assert ticket_revoked["status"] == "LEFT_SERVER"
     assert ticket_revoked["close_reason"] == "User left server"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_database_backwards_compatibility_migration(tmp_path):
     """Verifies that an existing database created with an older legacy schema migrates smoothly without losing data."""
     db_file = str(tmp_path / "legacy_v1.db")
@@ -437,7 +415,6 @@ async def test_database_backwards_compatibility_migration(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_closed_connection_errors():
     db = Database("unopened.db")
     assert not db.is_connected
@@ -455,7 +432,6 @@ async def test_database_closed_connection_errors():
         await db.create_backup()
 
 
-@pytest.mark.asyncio
 async def test_database_context_manager(tmp_path):
     db_file = str(tmp_path / "ctx_test.db")
     async with Database(db_file) as db:
@@ -479,11 +455,7 @@ def test_rotate_backups_edge_cases(tmp_path):
     assert rotate_backups(empty_dir, max_backups=-1) == []
 
 
-@pytest.mark.asyncio
-async def test_database_cleanup_expired_referrals(tmp_path):
-    db_file = str(tmp_path / "cleanup_test.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_database_cleanup_expired_referrals(db):
 
     guild_id = 111
     # Create 2 active referrals with past expiration date
@@ -504,14 +476,8 @@ async def test_database_cleanup_expired_referrals(tmp_path):
     act1 = await db.get_referral_code("TAR-ACT1", guild_id)
     assert act1["status"] == "ACTIVE"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_database_clear_stale_channel_setting(tmp_path):
-    db_file = str(tmp_path / "stale_channel_test.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_database_clear_stale_channel_setting(db):
 
     guild_id = 445566
     await db.set_guild_welcome_channel(guild_id, 1001)
@@ -549,14 +515,8 @@ async def test_database_clear_stale_channel_setting(tmp_path):
     with pytest.raises(ValueError, match="Invalid channel/setting type"):
         await db.clear_stale_channel_setting(guild_id, "invalid_setting")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_database_get_all_verifications(tmp_path):
-    db_file = str(tmp_path / "all_verif_test.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_database_get_all_verifications(db):
 
     # Empty initially
     all_v = await db.get_all_verifications()
@@ -573,14 +533,8 @@ async def test_database_get_all_verifications(tmp_path):
     faculties = {row[2] for row in all_v}
     assert faculties == {"M", "B"}
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_bot_created_roles_tracking(tmp_path):
-    db_file = str(tmp_path / "bot_roles.db")
-    db = Database(db_file)
-    await db.connect()
+async def test_bot_created_roles_tracking(db):
 
     guild_id = 998877
     assert await db.get_bot_created_role_ids(guild_id) == set()
@@ -599,10 +553,7 @@ async def test_bot_created_roles_tracking(tmp_path):
     role_ids = await db.get_bot_created_role_ids(guild_id)
     assert role_ids == {2222}
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_database_backup_listing_and_restoration(tmp_path):
     orig_db_file = str(tmp_path / "active.db")
     backup_dir = str(tmp_path / "backups_test")
@@ -658,7 +609,6 @@ async def test_database_backup_listing_and_restoration(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_campus_and_level_columns_and_details(tmp_path):
     db_file = str(tmp_path / "campus_level_test.db")
     db = Database(db_file)
@@ -680,7 +630,6 @@ async def test_database_campus_and_level_columns_and_details(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_backfill_legacy_verifications(tmp_path):
     db_file = str(tmp_path / "backfill_test.db")
 
@@ -724,7 +673,6 @@ async def test_database_backfill_legacy_verifications(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_pending_mass_actions(tmp_path):
     db_file = str(tmp_path / "mass_actions_test.db")
     db = Database(db_file)
@@ -793,7 +741,6 @@ async def test_database_pending_mass_actions(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_programme_code(tmp_path):
     db_file = str(tmp_path / "programme_code_test.db")
     db = Database(db_file)
@@ -836,7 +783,6 @@ async def test_database_programme_code(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_database_bounced_emails(tmp_path):
     db_file = str(tmp_path / "bounced_emails_test.db")
     db = Database(db_file)
@@ -873,7 +819,6 @@ async def test_database_bounced_emails(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_get_resolved_guest_tickets(tmp_path):
     db_file = str(tmp_path / "resolved_tickets_test.db")
     db = Database(db_file)
@@ -923,11 +868,8 @@ async def test_get_resolved_guest_tickets(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_nested_transaction_failure_keeps_outer_write(tmp_path):
+async def test_nested_transaction_failure_keeps_outer_write(db):
     """A caught error in a nested block (e.g. flush_audit_log) must not wipe the outer insert."""
-    db = Database(str(tmp_path / "nested.db"))
-    await db.connect()
     async with db.transaction():
         await db.record_verification(1, "hash-1", "M")
         with pytest.raises(sqlite3.IntegrityError):
@@ -936,28 +878,20 @@ async def test_nested_transaction_failure_keeps_outer_write(tmp_path):
         await db.record_verification(2, "hash-2", "M")
     assert await db.total_verified() == 2
     assert db._conn.in_transaction is False
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_nested_success_is_rolled_back_with_outer(tmp_path):
+async def test_nested_success_is_rolled_back_with_outer(db):
     """RELEASE of the first savepoint must not commit: the outer block still owns atomicity."""
-    db = Database(str(tmp_path / "nested2.db"))
-    await db.connect()
     with pytest.raises(RuntimeError):
         async with db.transaction():
             await db.record_verification(1, "hash-1", "M")  # nested via record_verification
             raise RuntimeError("boom")
     assert await db.total_verified() == 0
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_concurrent_transaction_rollback_does_not_wipe_other_task(tmp_path):
+async def test_concurrent_transaction_rollback_does_not_wipe_other_task(db):
     import asyncio
 
-    db = Database(str(tmp_path / "concurrent.db"))
-    await db.connect()
     a_inside = asyncio.Event()
 
     async def writer_a():
@@ -978,15 +912,11 @@ async def test_concurrent_transaction_rollback_does_not_wipe_other_task(tmp_path
     assert results[0] is None
     assert isinstance(results[1], RuntimeError)
     assert await db.total_verified() == 1
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_cancelled_transaction_rolls_back_and_releases_lock(tmp_path):
+async def test_cancelled_transaction_rolls_back_and_releases_lock(db):
     import asyncio
 
-    db = Database(str(tmp_path / "cancel.db"))
-    await db.connect()
     inside = asyncio.Event()
 
     async def stuck():
@@ -1006,17 +936,14 @@ async def test_cancelled_transaction_rolls_back_and_releases_lock(tmp_path):
     async with db.transaction():  # lock usable again
         await db.record_verification(2, "h2", "M")
     assert await db.total_verified() == 1
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_set_runtime_setting_requires_connection(tmp_path):
     db = Database(str(tmp_path / "rt.db"))
     with pytest.raises(RuntimeError):
         await db.set_runtime_setting("audit_flush_batch_size", 10, 1)
 
 
-@pytest.mark.asyncio
 async def test_log_restarts_dead_flush_task_and_close_awaits_it(tmp_path):
     import asyncio
 
@@ -1040,19 +967,14 @@ async def test_log_restarts_dead_flush_task_and_close_awaits_it(tmp_path):
     await db2.close()
 
 
-@pytest.mark.asyncio
-async def test_student_email_hash_is_unique(tmp_path):
-    db = Database(str(tmp_path / "email_unique.db"))
-    await db.connect()
+async def test_student_email_hash_is_unique(db):
     await db.record_verification(1, "h1", "M", student_email_hash="e1")
     await db.record_verification(2, "h2", "M")  # NULLs never collide
     await db.record_verification(3, "h3", "M")
     with pytest.raises(sqlite3.IntegrityError):
         await db.record_verification(4, "h4", "M", student_email_hash="e1")
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_legacy_duplicate_email_hashes_do_not_block_startup(tmp_path, caplog):
     path = str(tmp_path / "legacy_dupes.db")
     db = Database(path)
@@ -1078,10 +1000,7 @@ async def test_legacy_duplicate_email_hashes_do_not_block_startup(tmp_path, capl
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_restore_full_database_from_gz_archive(tmp_path):
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
+async def test_restore_full_database_from_gz_archive(tmp_path, db):
     backup_dir = str(tmp_path / "backups")
     await db.record_verification(9101, "hash_9101", "M")
     await db.create_backup(backup_dir=backup_dir, subfolder="daily", max_backups=0)
@@ -1094,15 +1013,11 @@ async def test_restore_full_database_from_gz_archive(tmp_path):
     assert db.is_connected
     assert await db.total_verified() == 1
     assert not [f for f in os.listdir(tmp_path) if f.startswith("tmp")]  # staged file cleaned up
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_restore_full_database_rejects_invalid_backup_and_keeps_live_db(tmp_path):
+async def test_restore_full_database_rejects_invalid_backup_and_keeps_live_db(tmp_path, db):
     import gzip
 
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
     await db.record_verification(9201, "hash_9201", "M")
 
     junk = tmp_path / "junk.db"
@@ -1116,13 +1031,9 @@ async def test_restore_full_database_rejects_invalid_backup_and_keeps_live_db(tm
             await db.restore_full_database(str(bad))
         assert db.is_connected
         assert await db.total_verified() == 1
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_restore_guild_settings_restores_new_columns_and_admin_role_ids(tmp_path):
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
+async def test_restore_guild_settings_restores_new_columns_and_admin_role_ids(tmp_path, db):
     backup_dir = str(tmp_path / "backups")
     await db.set_guild_welcome_channel(1, 11)
     await db.set_guild_email_verification(1, True)
@@ -1144,13 +1055,11 @@ async def test_restore_guild_settings_restores_new_columns_and_admin_role_ids(tm
     assert await db.get_guild_settings(1) == (11, None, "Guest", None, None, 1, 1, 1)
     assert await db.get_guild_settings(2) is None  # scoped to guild 1 only
     assert db.admin_role_ids == {1: 4242}
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_restore_guild_settings_from_old_backup_without_new_columns(tmp_path):
+async def test_restore_guild_settings_from_old_backup_without_new_columns(tmp_path, db):
     old = tmp_path / "old.db"
-    with sqlite3.connect(old) as conn:
+    with closing(sqlite3.connect(old)) as conn, conn:
         conn.execute(
             "CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, welcome_channel_id INTEGER, "
             "help_channel_id INTEGER, guest_role_name TEXT, review_channel_id INTEGER, admin_role_name TEXT, "
@@ -1158,24 +1067,18 @@ async def test_restore_guild_settings_from_old_backup_without_new_columns(tmp_pa
         )
         conn.execute("INSERT INTO guild_settings VALUES (5, 51, 52, 'G', 53, 'Adm', NULL)")
 
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
     await db.set_guild_src_roles_enabled(5, True)
     res = await db.restore_guild_settings_from_backup(str(old))
     assert res["restored_guilds"] == 1
     # Columns missing from the old backup keep their live values.
     assert await db.get_guild_settings(5) == (51, 52, "G", 53, "Adm", 0, 0, 1)
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_restore_guild_settings_restricted_rejects_paths_outside_backup_dir(tmp_path):
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
+async def test_restore_guild_settings_restricted_rejects_paths_outside_backup_dir(tmp_path, db):
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
     outside = tmp_path / "outside.db"
-    with sqlite3.connect(outside) as conn:
+    with closing(sqlite3.connect(outside)) as conn, conn:
         conn.execute("CREATE TABLE guild_settings (guild_id INTEGER PRIMARY KEY, updated_at TEXT)")
 
     sibling = tmp_path / "backups_evil"
@@ -1194,15 +1097,11 @@ async def test_restore_guild_settings_restricted_rejects_paths_outside_backup_di
         await db.restore_guild_settings_from_backup(
             "missing.db", backup_dir=str(backup_dir), restrict_to_backup_dir=True
         )
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_recent_audit_filters_by_guild(tmp_path):
+async def test_recent_audit_filters_by_guild(db):
     from types import SimpleNamespace
 
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
     await db.log("INFO", "EV", "guild one", guild=SimpleNamespace(id=1, name="One"))
     await db.log("INFO", "EV", "guild two", guild=SimpleNamespace(id=2, name="Two"))
     await db.log("INFO", "OTHER", "guild one other", guild=SimpleNamespace(id=1, name="One"))
@@ -1210,13 +1109,9 @@ async def test_recent_audit_filters_by_guild(tmp_path):
     assert [r[5] for r in await db.recent_audit(limit=10, guild_id=1)] == ["guild one other", "guild one"]
     assert [r[5] for r in await db.recent_audit(limit=10, event_type="EV", guild_id=2)] == ["guild two"]
     assert len(await db.recent_audit(limit=10)) == 3
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_get_guest_ticket_by_seq_never_matches_global_ticket_id(tmp_path):
-    db = Database(str(tmp_path / "live.db"))
-    await db.connect()
+async def test_get_guest_ticket_by_seq_never_matches_global_ticket_id(db):
     await db.create_guest_ticket(guild_id=2, applicant_id=1, channel_id=1, ticket_seq=1)  # ticket_id 1
     other_id = await db.create_guest_ticket(guild_id=1, applicant_id=2, channel_id=2, ticket_seq=1)
     assert other_id == 2
@@ -1225,4 +1120,3 @@ async def test_get_guest_ticket_by_seq_never_matches_global_ticket_id(tmp_path):
     assert await db.get_guest_ticket_by_seq(1, 2) is None
     found = await db.get_guest_ticket_by_seq(1, 1)
     assert found is not None and found["ticket_id"] == other_id
-    await db.close()

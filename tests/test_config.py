@@ -219,8 +219,6 @@ def test_timezone_configuration_and_formatter():
 
 
 def test_settings_validation_missing_tokens(monkeypatch):
-    import pytest
-
     from tarveri.config import Settings
 
     monkeypatch.delenv("TARVERI_BOT_TOKEN", raising=False)

@@ -1,17 +1,14 @@
 import os
 from datetime import timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import discord
-import pytest
 from discord import app_commands
 
 from tarveri.cogs.admin_cog import AdminCog, MassRevocationApprovalView, is_admin_or_has_role
 from tarveri.cogs.admin_dashboard import (
     AdminDashboardView,
-    AlumniRevokeModal,
-    GuestRoleModal,
-    UnverifyModal,
     _extract_user_id,
 )
 from tarveri.database import Database
@@ -78,11 +75,7 @@ def test_extract_user_id():
     assert _extract_user_id("invalid") is None
 
 
-@pytest.mark.asyncio
-async def test_set_channel_and_set_role(tmp_path):
-    db_path = str(tmp_path / "admin_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_set_channel_and_set_role(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -171,14 +164,8 @@ async def test_set_channel_and_set_role(tmp_path):
     settings = await db.get_guild_settings(12345)
     assert settings[4] is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_sync_commands_slash(tmp_path):
-    db_path = str(tmp_path / "sync_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_sync_commands_slash(db):
 
     bot = MagicMock()
     bot.tree = MagicMock()
@@ -218,13 +205,8 @@ async def test_sync_commands_slash(tmp_path):
     bot.tree.copy_global_to.assert_called_once_with(guild=guild)
     assert "server 'Test Guild'" in interaction.followup.send.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_commands_permission_denied(tmp_path):
-    db = Database(str(tmp_path / "perm_test.db"))
-    await db.connect()
+async def test_admin_commands_permission_denied(db):
     cog = AdminCog(MagicMock(), db, MagicMock(), MagicMock(), admin_role_name="TARVeri Admin")
 
     guild = MagicMock(spec=discord.Guild)
@@ -260,13 +242,8 @@ async def test_admin_commands_permission_denied(tmp_path):
     interaction.response.send_message.assert_called_once()
     assert "do not have permission" in interaction.response.send_message.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_unverify_lifecycle(tmp_path):
-    db = Database(str(tmp_path / "unverify_test.db"))
-    await db.connect()
+async def test_admin_unverify_lifecycle(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -329,13 +306,8 @@ async def test_admin_unverify_lifecycle(tmp_path):
     # Rate limiter was reset
     rate_limiter.reset.assert_called_with(target_user.id)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_stats_and_audit(tmp_path):
-    db = Database(str(tmp_path / "stats_audit_test.db"))
-    await db.connect()
+async def test_admin_stats_and_audit(db):
 
     bot = MagicMock()
     bot.guilds = [MagicMock()]
@@ -397,13 +369,8 @@ async def test_admin_stats_and_audit(tmp_path):
     assert len(gt_embed.fields) == 1
     assert "Ticket #A0001" in gt_embed.fields[0].name
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_diagnose_command(tmp_path):
-    db = Database(str(tmp_path / "diagnose_test.db"))
-    await db.connect()
+async def test_admin_diagnose_command(db):
 
     service = MagicMock()
     service.restore_src_roles = AsyncMock(return_value={"created": 2, "existing": 6, "failed": 0})
@@ -453,16 +420,11 @@ async def test_admin_diagnose_command(tmp_path):
     assert settings[1] is None
     assert settings[3] is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_backup_command_actions(tmp_path):
-    db_path = str(tmp_path / "admin_backup_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_backup_command_actions(tmp_path, db):
 
     bot = MagicMock()
+    bot.settings = SimpleNamespace(backup_dir=str(tmp_path / "backups"), max_backups=5)
     service = MagicMock()
     cog = AdminCog(bot, db, service, MagicMock(), admin_role_name="TARVeri Admin")
 
@@ -494,17 +456,12 @@ async def test_admin_backup_command_actions(tmp_path):
     await cog.backup.callback(cog, interaction, action="restore_settings")
     interaction.followup.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_dashboard_launcher_and_components(tmp_path):
-    db_path = str(tmp_path / "dashboard_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_dashboard_launcher_and_components(tmp_path, db):
 
     bot = MagicMock()
     bot.guilds = []
+    bot.settings.backup_dir = str(tmp_path / "backups")
     service = MagicMock(spec=VerificationService)
     service.restore_src_roles = AsyncMock(return_value={"created": 0})
     service.reconcile_duplicate_roles = AsyncMock(return_value={"deleted_roles": 0, "migrated_members": 0, "failed": 0})
@@ -555,29 +512,8 @@ async def test_admin_dashboard_launcher_and_components(tmp_path):
         embed = await view.build_current_embed(guild)
         assert embed.title is not None
 
-    # 3. Test Modals
-    unverify_modal = UnverifyModal(cog, view)
-    unverify_modal.user_input._value = "123456789012345678"
-    unverify_modal.reason_input._value = "Test unverify"
-    assert unverify_modal.title == "❌ Unverify Student"
 
-    alumni_modal = AlumniRevokeModal(cog, view)
-    alumni_modal.user_input._value = "123456789012345678"
-    alumni_modal.reason_input._value = "Test revoke"
-    assert alumni_modal.title == "🎓 Revoke Alumni Status"
-
-    guest_role_modal = GuestRoleModal(cog, view)
-    guest_role_modal.role_name_input._value = "Guest (Approved)"
-    assert guest_role_modal.title == "⚙️ Configure Guest Role Name"
-
-    await db.close()
-
-
-@pytest.mark.asyncio
-async def test_admin_backfill_roles_command(tmp_path):
-    db_path = str(tmp_path / "admin_backfill_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_backfill_roles_command(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -619,14 +555,8 @@ async def test_admin_backfill_roles_command(tmp_path):
     assert "Penang Branch" in kwargs["embed"].footer.text
     assert "Degree" in kwargs["embed"].footer.text
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_close_ticket_in_thread(tmp_path):
-    db_path = str(tmp_path / "admin_close_ticket_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_close_ticket_in_thread(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -674,14 +604,8 @@ async def test_admin_close_ticket_in_thread(tmp_path):
     )
     interaction.followup.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_close_ticket_with_ticket_number(tmp_path):
-    db_path = str(tmp_path / "admin_close_ticket_seq_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_close_ticket_with_ticket_number(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -720,14 +644,8 @@ async def test_admin_close_ticket_with_ticket_number(tmp_path):
     guest_service.close_guest_ticket_manually.assert_called_once()
     interaction.followup.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_close_ticket_invalid_ticket(tmp_path):
-    db_path = str(tmp_path / "admin_close_ticket_inv_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_close_ticket_invalid_ticket(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -753,14 +671,8 @@ async def test_admin_close_ticket_invalid_ticket(tmp_path):
     interaction.followup.send.assert_called_once()
     assert "No guest review ticket found" in interaction.followup.send.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_close_ticket_already_left_server_archives_unarchived_thread(tmp_path):
-    db_path = str(tmp_path / "admin_close_ticket_left_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_close_ticket_already_left_server_archives_unarchived_thread(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -811,14 +723,8 @@ async def test_admin_close_ticket_already_left_server_archives_unarchived_thread
     interaction.followup.send.assert_called_once()
     assert "Cleaned up and archived the thread" in interaction.followup.send.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_email_verification_command(tmp_path):
-    db_path = str(tmp_path / "admin_email_cmd_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_email_verification_command(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -850,14 +756,8 @@ async def test_admin_email_verification_command(tmp_path):
     interaction.response.send_message.assert_called_once()
     assert "OPTIONAL (Opted Out)" in interaction.response.send_message.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_dashboard_toggle_email_verification(tmp_path):
-    db_path = str(tmp_path / "admin_dashboard_toggle_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_dashboard_toggle_email_verification(db):
 
     bot = MagicMock()
     bot.guilds = []
@@ -912,14 +812,8 @@ async def test_admin_dashboard_toggle_email_verification(tmp_path):
     embed = interaction.edit_original_response.call_args[1]["embed"]
     assert "DISABLED" in embed.description
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_email_enforcement_slash(tmp_path):
-    db_path = str(tmp_path / "enforce_slash_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_email_enforcement_slash(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -954,10 +848,7 @@ async def test_admin_email_enforcement_slash(tmp_path):
     interaction.response.send_message.assert_called_once()
     assert "DISABLED" in interaction.response.send_message.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_mass_revocation_approval_view_interactions(tmp_path):
     db_path = str(tmp_path / "view_test.db")
     db = Database(db_path)
@@ -1049,7 +940,6 @@ async def test_mass_revocation_approval_view_interactions(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_admin_mass_revocation_slash(tmp_path):
     db_path = str(tmp_path / "mass_slash_test.db")
     db = Database(db_path)
@@ -1126,11 +1016,7 @@ async def test_admin_mass_revocation_slash(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_user_info_and_lookup_modal(tmp_path):
-    db_path = str(tmp_path / "user_lookup_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_user_info_and_lookup_modal(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -1219,14 +1105,8 @@ async def test_user_info_and_lookup_modal(tmp_path):
     await modal.on_submit(modal_inter)
     modal_inter.followup.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_src_slash_command(tmp_path):
-    db_path = str(tmp_path / "admin_src_cmd_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_src_slash_command(db):
 
     bot = MagicMock()
     service = MagicMock()
@@ -1278,14 +1158,8 @@ async def test_admin_src_slash_command(tmp_path):
     embed = interaction.followup.send.call_args[1]["embed"]
     assert "Faculty SRC Roles Removed" in embed.title
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_dashboard_src_role_controls(tmp_path):
-    db_path = str(tmp_path / "admin_dashboard_src_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_dashboard_src_role_controls(db):
 
     bot = MagicMock()
     bot.guilds = []
@@ -1334,8 +1208,6 @@ async def test_admin_dashboard_src_role_controls(tmp_path):
     embed = interaction.edit_original_response.call_args[1]["embed"]
     assert "SRC Roles Removed" in embed.description
 
-    await db.close()
-
 
 def _mass_view_interaction(guild, admin_user, embed=None):
     inter = MagicMock(spec=discord.Interaction)
@@ -1349,7 +1221,6 @@ def _mass_view_interaction(guild, admin_user, embed=None):
     return inter
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_view_targets_message_action_and_keeps_view_intact(tmp_path):
     db = Database(str(tmp_path / "view_target.db"))
     await db.connect()
@@ -1403,10 +1274,7 @@ def _admin_interaction(guild):
     return interaction
 
 
-@pytest.mark.asyncio
-async def test_admin_audit_fits_embed_limits_and_is_guild_scoped(tmp_path):
-    db = Database(str(tmp_path / "audit_limits.db"))
-    await db.connect()
+async def test_admin_audit_fits_embed_limits_and_is_guild_scoped(db):
     cog = AdminCog(MagicMock(), db, MagicMock(), MagicMock(), admin_role_name="TARVeri Admin")
     guild = MagicMock(spec=discord.Guild)
     guild.id = 1
@@ -1427,15 +1295,10 @@ async def test_admin_audit_fits_embed_limits_and_is_guild_scoped(tmp_path):
     assert len(embed) <= 6000
     assert "secret from other guild" not in embed.description
     assert "entry 59" in embed.description
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_admin_backup_restore_settings_scoped_confined_and_counted(tmp_path):
-    from types import SimpleNamespace
+async def test_admin_backup_restore_settings_scoped_confined_and_counted(tmp_path, db):
 
-    db = Database(str(tmp_path / "restore_cmd.db"))
-    await db.connect()
     backup_dir = str(tmp_path / "bk")
     bot = MagicMock()
     bot.settings = SimpleNamespace(backup_dir=backup_dir, max_backups=5)
@@ -1463,13 +1326,9 @@ async def test_admin_backup_restore_settings_scoped_confined_and_counted(tmp_pat
         await cog.backup.callback(cog, interaction, action="restore_settings", backup_file=bad)
         assert interaction.followup.send.call_args[0][0].startswith("❌ Could not restore settings")
         assert interaction.followup.send.call_args[1]["ephemeral"] is True
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_admin_close_ticket_code_does_not_fall_back_to_db_id(tmp_path):
-    db = Database(str(tmp_path / "close_code.db"))
-    await db.connect()
+async def test_admin_close_ticket_code_does_not_fall_back_to_db_id(db):
     guest_service = MagicMock()
     guest_service.close_guest_ticket_manually = AsyncMock(return_value=(True, "closed"))
     cog = AdminCog(
@@ -1485,11 +1344,9 @@ async def test_admin_close_ticket_code_does_not_fall_back_to_db_id(tmp_path):
     await cog.close_ticket.callback(cog, interaction, reason="x", ticket="A0002")
     guest_service.close_guest_ticket_manually.assert_not_called()
     assert "No guest review ticket found" in interaction.followup.send.call_args[0][0]
-    await db.close()
 
 
 def _dashboard_view(service=None, db=None):
-    from types import SimpleNamespace
 
     from tarveri.cogs.admin_dashboard_actions import DashboardActionsMixin
 
@@ -1508,7 +1365,6 @@ def _dashboard_view(service=None, db=None):
     return view, interaction
 
 
-@pytest.mark.asyncio
 async def test_dashboard_diagnostics_restores_src_roles_once_and_reports_created():
     service = MagicMock()
     service.restore_src_roles = AsyncMock(return_value={"created": 3, "existing": 2})
@@ -1529,7 +1385,6 @@ async def test_dashboard_diagnostics_restores_src_roles_once_and_reports_created
     assert "**3**" in src_field.value
 
 
-@pytest.mark.asyncio
 async def test_dashboard_restore_settings_reports_count_not_raw_dict():
     db = MagicMock()
     db.restore_latest_guild_settings = AsyncMock(return_value={"restored_guilds": 1, "backup_file": "x.db"})

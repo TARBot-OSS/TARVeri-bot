@@ -1,12 +1,9 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import pytest
-
 from tarveri.database import Database
 from tarveri.services.update_checker import UpdateCheckerService
 
 
-@pytest.mark.asyncio
 async def test_update_checker_no_update():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -30,7 +27,6 @@ async def test_update_checker_no_update():
         assert target_stream == "origin/main"
 
 
-@pytest.mark.asyncio
 async def test_update_checker_update_available():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -68,7 +64,6 @@ async def test_update_checker_update_available():
         hoster_user.send.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_update_checker_custom_stream_override():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -90,7 +85,6 @@ async def test_update_checker_custom_stream_override():
         assert target_stream == "origin/beta"
 
 
-@pytest.mark.asyncio
 async def test_update_checker_subprocess_exception():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -106,7 +100,6 @@ async def test_update_checker_subprocess_exception():
         assert remote_h == ""
 
 
-@pytest.mark.asyncio
 async def test_update_checker_remote_unresolvable():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -130,7 +123,6 @@ async def test_update_checker_remote_unresolvable():
         assert remote_h == ""
 
 
-@pytest.mark.asyncio
 async def test_update_checker_dm_forbidden_exception():
     import discord
 
@@ -167,7 +159,6 @@ async def test_update_checker_dm_forbidden_exception():
         assert count == 3
 
 
-@pytest.mark.asyncio
 async def test_update_checker_service_lifecycle():
     import asyncio
 

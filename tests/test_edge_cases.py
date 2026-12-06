@@ -13,14 +13,12 @@ import time
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
 
 from tarveri.config import (
     parse_card_expiry_date,
     parse_student_id,
     validate_student_id,
 )
-from tarveri.database import Database
 from tarveri.services.email_service import EmailService, PendingOtp
 from tarveri.services.guest_service import GuestService
 from tarveri.views.guest_views import _resolve_review_thread
@@ -71,7 +69,6 @@ def test_parse_card_expiry_date_edge_cases():
     assert parse_card_expiry_date("   \u200b  ") is None
 
 
-@pytest.mark.asyncio
 async def test_email_service_verify_otp_edge_cases():
     """Verify OTP code parsing handles spaces, hyphens, and full-width IME characters."""
     settings = MagicMock()
@@ -140,11 +137,8 @@ async def test_email_service_verify_otp_edge_cases():
     assert res_hy["pending"].otp_code == "987654"
 
 
-@pytest.mark.asyncio
-async def test_resolve_review_thread_fallback(tmp_path):
+async def test_resolve_review_thread_fallback(db):
     """Verify that _resolve_review_thread resolves threads even when interaction.channel is not discord.Thread."""
-    db = Database(str(tmp_path / "edge_thread.db"))
-    await db.connect()
     bot = MagicMock(spec=discord.Client)
     guest_service = GuestService(bot, db)
 
@@ -181,11 +175,8 @@ async def test_resolve_review_thread_fallback(tmp_path):
     assert resolved_c is mock_thread
 
 
-@pytest.mark.asyncio
-async def test_approve_guest_application_role_failure_rollback(tmp_path):
+async def test_approve_guest_application_role_failure_rollback(db):
     """Verify that if add_roles raises HTTPException, the ticket status rolls back to OPEN."""
-    db = Database(str(tmp_path / "edge_rollback.db"))
-    await db.connect()
     bot = MagicMock(spec=discord.Client)
     guest_service = GuestService(bot, db)
 
@@ -230,7 +221,6 @@ async def test_approve_guest_application_role_failure_rollback(tmp_path):
     assert updated["status"] == "OPEN"
 
 
-@pytest.mark.asyncio
 async def test_verification_modal_immediate_deferral():
     """Verify that VerificationModal and StudentVerificationModal defer immediately on submit."""
     from tarveri.services.verification_service import VerificationService
@@ -281,7 +271,6 @@ async def test_verification_modal_immediate_deferral():
     inter_guest.response.defer.assert_called_with(ephemeral=True, thinking=True)
 
 
-@pytest.mark.asyncio
 async def test_referral_entry_modal_full_width_normalization():
     """Verify that ReferralEntryModal normalizes full-width and spaced referral codes."""
     from tarveri.views.guest_views import ReferralEntryModal
@@ -309,13 +298,10 @@ async def test_referral_entry_modal_full_width_normalization():
     assert kwargs["referral_code"] == "TAR-8X2K9P"
 
 
-@pytest.mark.asyncio
-async def test_approve_btn_already_approved_archives_thread(tmp_path):
+async def test_approve_btn_already_approved_archives_thread(db):
     """Verify that if a ticket was already marked APPROVED in DB, approve_btn still closes/archives the thread."""
     from tarveri.views.guest_views import GuestReviewThreadView
 
-    db = Database(str(tmp_path / "edge_approve_btn.db"))
-    await db.connect()
     bot = MagicMock(spec=discord.Client)
     guest_service = GuestService(bot, db)
     guest_service.safe_close_and_archive_thread = AsyncMock(return_value=(True, True))
