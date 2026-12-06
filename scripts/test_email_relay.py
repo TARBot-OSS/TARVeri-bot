@@ -104,7 +104,7 @@ async def main():
         print("🚀 Testing FALLBACK direct SMTP server only...")
         fb_from_email = settings.smtp_fallback_from_email.strip() or settings.smtp_from_email
         fb_from_name = settings.smtp_fallback_from_name.strip() or settings.smtp_from_name
-        ok, err = email_service._send_to_smtp_endpoint(
+        ok, err = await email_service._send_to_smtp_endpoint(
             to_email=to_email,
             otp_code="987654",
             server_name="TARVeri Diagnostic Suite",
@@ -116,7 +116,6 @@ async def main():
             from_email=fb_from_email,
             from_name=fb_from_name,
             use_tls=settings.smtp_fallback_use_tls,
-            relay_label="Fallback Direct SMTP",
         )
         if ok:
             print(f"✅ SUCCESS! Fallback email transmitted to {to_email} with OTP: 987654")
@@ -129,7 +128,7 @@ async def main():
 
     elif args.primary_only:
         print("🚀 Testing PRIMARY SMTP relay (SMTP2GO) only...")
-        ok, err = email_service._send_to_smtp_endpoint(
+        ok, err = await email_service._send_to_smtp_endpoint(
             to_email=to_email,
             otp_code="123456",
             server_name="TARVeri Diagnostic Suite",
@@ -141,7 +140,6 @@ async def main():
             from_email=settings.smtp_from_email,
             from_name=settings.smtp_from_name,
             use_tls=settings.smtp_use_tls,
-            relay_label="Primary SMTP",
         )
         if ok:
             print(f"✅ SUCCESS! Primary email transmitted to {to_email} with OTP: 123456")

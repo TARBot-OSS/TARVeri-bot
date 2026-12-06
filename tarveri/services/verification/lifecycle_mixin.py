@@ -11,11 +11,8 @@ from typing import Any
 import discord
 
 from tarveri.config import (
-    CAMPUS_ROLE_NAMES,
     CAMPUS_ROLES,
-    FACULTY_ROLE_NAMES,
     FACULTY_ROLES,
-    STUDY_LEVEL_ROLE_NAMES,
     STUDY_LEVEL_ROLES,
     StudentIdInfo,
     estimate_student_card_expiry,
@@ -106,7 +103,6 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
 
         from_faculty_name = FACULTY_ROLES.get(from_faculty, from_faculty)
         from_level_name = STUDY_LEVEL_ROLES.get(from_level, from_level)
-        CAMPUS_ROLES.get(from_campus, from_campus)
 
         # Keep a previously attested email unless a newly OTP-attested one replaces it.
         stored_email_hash = current_details.get("student_email_hash")
@@ -247,14 +243,7 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
             if not member:
                 continue
 
-            roles_to_remove = [
-                r
-                for r in getattr(member, "roles", [])
-                if any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-                or self._match_alumni_role_in_list([r]) is not None
-            ]
+            roles_to_remove = [r for r in getattr(member, "roles", []) if self._is_student_role(r)]
 
             me = getattr(guild, "me", None)
             can_manage = (

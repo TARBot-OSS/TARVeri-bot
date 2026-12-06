@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import aiosqlite
 import discord
-import pytest
 
 from tarveri.bot import TARVeriBot
 from tarveri.config import Settings
@@ -67,7 +66,6 @@ def test_pick_admin_role_prefers_oldest_and_reports_duplicates():
     assert pick_admin_role_to_capture(guild, "TARVeri Admin") == (None, [])
 
 
-@pytest.mark.asyncio
 async def test_admin_role_id_column_migrates_and_cache_tracks_writes(tmp_path):
     path = str(tmp_path / "legacy.db")
     async with aiosqlite.connect(path) as conn:
@@ -91,7 +89,6 @@ async def test_admin_role_id_column_migrates_and_cache_tracks_writes(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_capture_runs_once_per_guild_and_warns_on_duplicates():
     real = _role(100, "TARVeri Admin")
     spoof = _role(900, "TARVeri Admin")

@@ -2,7 +2,7 @@ import sqlite3
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
-import pytest
+from conftest import make_role
 
 from tarveri.config import hash_student_id, parse_student_id
 from tarveri.database import Database
@@ -10,7 +10,6 @@ from tarveri.rate_limiter import RateLimiter
 from tarveri.services.verification_service import RoleSyncResult, VerificationService
 
 
-@pytest.mark.asyncio
 async def test_format_role_summary():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -32,11 +31,8 @@ async def test_format_role_summary():
     assert "Server D" in summary
 
 
-@pytest.mark.asyncio
-async def test_perform_verification_invalid_format(tmp_path):
+async def test_perform_verification_invalid_format(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "service_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret", rate_limiter)
 
@@ -47,14 +43,9 @@ async def test_perform_verification_invalid_format(tmp_path):
     response = await service.perform_verification(user, "invalid_id")
     assert "Invalid student ID format" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_duplicate_id(tmp_path):
+async def test_perform_verification_duplicate_id(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "duplicate_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     secret = "secret_123"
     service = VerificationService(bot, db, secret, rate_limiter)
@@ -73,10 +64,7 @@ async def test_perform_verification_duplicate_id(tmp_path):
     response = await service.perform_verification(second_user, student_id)
     assert "already been used to verify a different Discord account" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_perform_verification_already_verified_resync(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -118,11 +106,8 @@ async def test_perform_verification_already_verified_resync(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_perform_verification_rate_limited(tmp_path):
+async def test_perform_verification_rate_limited(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "ratelimit_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter(max_attempts=1, window_seconds=60)
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -137,14 +122,9 @@ async def test_perform_verification_rate_limited(tmp_path):
     response = await service.perform_verification(user, "23WMD09867")
     assert "too many verification attempts" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_unknown_faculty_code(tmp_path):
+async def test_perform_verification_unknown_faculty_code(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "unknown_faculty_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -156,14 +136,9 @@ async def test_perform_verification_unknown_faculty_code(tmp_path):
     response = await service.perform_verification(user, "23WZD09867")
     assert "Student ID does not match any known faculty" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_account_already_verified_academic_transition(tmp_path):
+async def test_perform_verification_account_already_verified_academic_transition(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "different_id_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     secret = "secret_123"
     service = VerificationService(bot, db, secret, rate_limiter)
@@ -201,15 +176,10 @@ async def test_perform_verification_account_already_verified_academic_transition
     response2 = await service.perform_verification(user2, "23WMR11111")
     assert "already been used to verify a different Discord account" in response2
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_perform_verification_no_mutual_guilds(tmp_path):
+async def test_perform_verification_no_mutual_guilds(db):
     bot = MagicMock()
     bot.guilds = []
-    db = Database(str(tmp_path / "no_guilds_test.db"))
-    await db.connect()
     rate_limiter = RateLimiter()
     service = VerificationService(bot, db, "secret_123", rate_limiter)
 
@@ -220,10 +190,7 @@ async def test_perform_verification_no_mutual_guilds(tmp_path):
     response = await service.perform_verification(user, "23WMD09867")
     assert "couldn't find you in any server" in response
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_perform_verification_role_creation_and_assignment_success(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -233,19 +200,13 @@ async def test_perform_verification_role_creation_and_assignment_success(tmp_pat
     guild.me.guild_permissions.manage_roles = True
     guild.me.top_role = MagicMock()
 
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 10
+    fac_role = make_role("FOCS", 10)
     fac_role.__ge__.return_value = False
 
-    campus_role = MagicMock(spec=discord.Role)
-    campus_role.name = "KL Main Campus"
-    campus_role.position = 9
+    campus_role = make_role("KL Main Campus", 9)
     campus_role.__ge__.return_value = False
 
-    level_role = MagicMock(spec=discord.Role)
-    level_role.name = "Diploma"
-    level_role.position = 8
+    level_role = make_role("Diploma", 8)
     level_role.__ge__.return_value = False
 
     def _create_role_side_effect(**kwargs):
@@ -304,7 +265,6 @@ async def test_perform_verification_role_creation_and_assignment_success(tmp_pat
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_role_create_missing_manage_roles_permission(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -339,7 +299,6 @@ async def test_perform_verification_role_create_missing_manage_roles_permission(
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_database_collision_rollback(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -389,29 +348,22 @@ async def test_perform_verification_database_collision_rollback(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_restores_missing_faculty_role(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
     guild.name = "Reconcile Guild"
 
     # Setup FOCS role
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 10
+    focs_role = make_role("FOCS", 10)
     guild.roles = [focs_role]
 
     guild.me = MagicMock()
     guild.me.guild_permissions.manage_roles = True
-    bot_top_role = MagicMock(spec=discord.Role)
-    bot_top_role.name = "TARVeri Bot"
-    bot_top_role.position = 50
+    bot_top_role = make_role("TARVeri Bot", 50)
     guild.me.top_role = bot_top_role
 
     # Student 55555 is verified in DB as FOCS ("M"), has campus role, but missing faculty role in Discord
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 8
+    camp_role = make_role("KL Main Campus", 8)
     guild.roles = [focs_role, camp_role]
 
     member = MagicMock(spec=discord.Member)
@@ -442,24 +394,17 @@ async def test_reconcile_verified_members_restores_missing_faculty_role(tmp_path
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_backfill_branch_roles_migration(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
     guild.id = 888999
     guild.name = "Migration Guild"
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 10
+    focs_role = make_role("FOCS", 10)
 
-    penang_role = MagicMock(spec=discord.Role)
-    penang_role.name = "Penang Branch"
-    penang_role.position = 8
+    penang_role = make_role("Penang Branch", 8)
 
-    degree_role = MagicMock(spec=discord.Role)
-    degree_role.name = "Degree"
-    degree_role.position = 6
+    degree_role = make_role("Degree", 6)
 
     guild.roles = [focs_role, penang_role, degree_role]
     guild.me = MagicMock()
@@ -501,7 +446,7 @@ async def test_backfill_branch_roles_migration(tmp_path):
     await db.close()
 
 
-def test_diagnose_guild_permissions_hierarchy_and_permissions(tmp_path):
+def test_diagnose_guild_permissions_hierarchy_and_permissions():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -524,9 +469,7 @@ def test_diagnose_guild_permissions_hierarchy_and_permissions(tmp_path):
 
     # 2. Hierarchy conflict: Faculty role higher than bot role
     guild.me.guild_permissions.manage_roles = True
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 20  # Higher than bot (10)
+    focs_role = make_role("FOCS", 20)  # Higher than bot (10)
     guild.roles = [focs_role]
 
     warnings = service.diagnose_guild_permissions(guild)
@@ -538,9 +481,7 @@ def test_diagnose_guild_permissions_hierarchy_and_permissions(tmp_path):
     assert warnings == []
 
     # 4. Duplicate role detection: multiple roles matching same faculty
-    extra_focs = MagicMock(spec=discord.Role)
-    extra_focs.name = "focs"
-    extra_focs.position = 5
+    extra_focs = make_role("focs", 5)
     guild.roles = [focs_role, extra_focs]
     warnings = service.diagnose_guild_permissions(guild)
     assert any("Duplicate faculty roles detected" in w and "FOCS" in w for w in warnings)
@@ -588,8 +529,7 @@ def test_diagnose_guild_permissions_thread_permissions():
     assert warnings == []
 
 
-@pytest.mark.asyncio
-async def test_find_faculty_role_multi_tier_matching():
+def test_match_faculty_role_multi_tier_matching():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -602,53 +542,52 @@ async def test_find_faculty_role_multi_tier_matching():
     r1.name = "FOCS"
     r1.position = 10
     guild.roles = [r1]
-    assert await service.find_faculty_role(guild, "FOCS") == r1
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r1
 
     # 2. Case-insensitive & trimmed match
     r2 = MagicMock(spec=discord.Role, name="focs ")
     r2.name = "focs "
     r2.position = 10
     guild.roles = [r2]
-    assert await service.find_faculty_role(guild, "FOCS") == r2
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r2
 
     # 3. Normalized alphanumeric / bracket / emoji match
     r3 = MagicMock(spec=discord.Role, name="[FOCS]")
     r3.name = "[FOCS]"
     r3.position = 10
     guild.roles = [r3]
-    assert await service.find_faculty_role(guild, "FOCS") == r3
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r3
 
     # 4. Prefix & word-boundary match
     r4 = MagicMock(spec=discord.Role, name="FOCS - Faculty of Computing")
     r4.name = "FOCS - Faculty of Computing"
     r4.position = 10
     guild.roles = [r4]
-    assert await service.find_faculty_role(guild, "FOCS") == r4
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r4
 
     # 5. Full name expansion without acronym (e.g. "Faculty of Computing and Information Technology")
     r5 = MagicMock(spec=discord.Role, name="Faculty of Computing and Information Technology")
     r5.name = "Faculty of Computing and Information Technology"
     r5.position = 10
     guild.roles = [r5]
-    assert await service.find_faculty_role(guild, "FOCS") == r5
+    assert service._match_faculty_role_in_list(guild.roles, "FOCS") == r5
 
     # 6. Pre-University Studies for CPUS
     r6 = MagicMock(spec=discord.Role, name="Centre for Pre-University Studies")
     r6.name = "Centre for Pre-University Studies"
     r6.position = 10
     guild.roles = [r6]
-    assert await service.find_faculty_role(guild, "CPUS") == r6
+    assert service._match_faculty_role_in_list(guild.roles, "CPUS") == r6
 
     # 7. Engineering & Technology for FOET
     r7 = MagicMock(spec=discord.Role, name="Faculty of Engineering & Technology")
     r7.name = "Faculty of Engineering & Technology"
     r7.position = 10
     guild.roles = [r7]
-    assert await service.find_faculty_role(guild, "FOET") == r7
+    assert service._match_faculty_role_in_list(guild.roles, "FOET") == r7
 
 
-@pytest.mark.asyncio
-async def test_find_faculty_role_live_fetch_roles_fallback():
+async def test_get_or_create_faculty_role_live_fetch_roles_fallback():
     bot = MagicMock()
     db = MagicMock()
     rate_limiter = RateLimiter()
@@ -663,13 +602,15 @@ async def test_find_faculty_role_live_fetch_roles_fallback():
     live_role.position = 15
     guild.fetch_roles = AsyncMock(return_value=[live_role])
 
-    # Should query fetch_roles and return the live role
-    found = await service.find_faculty_role(guild, "FOCS")
+    guild.create_role = AsyncMock()
+
+    # Should query fetch_roles and return the live role without creating a duplicate
+    found = await service.get_or_create_faculty_role(guild, "FOCS")
     assert found == live_role
     guild.fetch_roles.assert_called_once()
+    guild.create_role.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_role(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -677,19 +618,13 @@ async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_ro
     guild.name = "Banana Hub"
 
     # Server already has existing roles (FOCS, KL Main Campus, Diploma)
-    existing_role = MagicMock(spec=discord.Role)
-    existing_role.name = "FOCS"
-    existing_role.position = 5
+    existing_role = make_role("FOCS", 5)
     existing_role.__ge__.return_value = False
 
-    existing_campus = MagicMock(spec=discord.Role)
-    existing_campus.name = "KL Main Campus"
-    existing_campus.position = 4
+    existing_campus = make_role("KL Main Campus", 4)
     existing_campus.__ge__.return_value = False
 
-    existing_level = MagicMock(spec=discord.Role)
-    existing_level.name = "Diploma"
-    existing_level.position = 3
+    existing_level = make_role("Diploma", 3)
     existing_level.__ge__.return_value = False
 
     guild.roles = [existing_role, existing_campus, existing_level]
@@ -734,7 +669,6 @@ async def test_perform_verification_never_duplicates_existing_fuzzy_or_cached_ro
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_migrates_members_and_deletes_redundant_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -859,7 +793,6 @@ async def test_reconcile_duplicate_roles_migrates_members_and_deletes_redundant_
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_preserves_admin_created_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -912,7 +845,6 @@ async def test_reconcile_duplicate_roles_preserves_admin_created_roles(tmp_path)
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_handles_hierarchy_and_forbidden_gracefully(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -964,7 +896,6 @@ async def test_reconcile_duplicate_roles_handles_hierarchy_and_forbidden_gracefu
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -972,23 +903,17 @@ async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
     guild.name = "SRC Protection Guild"
 
     # Regular FOCS role
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 15
+    focs_role = make_role("FOCS", 15)
     focs_role.members = []
     focs_role.delete = AsyncMock()
 
     # FOCS SRC role (MUST NEVER be matched or deleted)
-    focs_src_role = MagicMock(spec=discord.Role)
-    focs_src_role.name = "FOCS SRC"
-    focs_src_role.position = 12
+    focs_src_role = make_role("FOCS SRC", 12)
     focs_src_role.members = []
     focs_src_role.delete = AsyncMock()
 
     # FOET Council role
-    foet_council = MagicMock(spec=discord.Role)
-    foet_council.name = "FOET Council"
-    foet_council.position = 10
+    foet_council = make_role("FOET Council", 10)
     foet_council.members = []
     foet_council.delete = AsyncMock()
 
@@ -1020,7 +945,6 @@ async def test_src_roles_never_matched_or_deleted_as_duplicates(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_restore_src_roles_creates_all_8_roles(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1081,7 +1005,6 @@ async def test_restore_src_roles_creates_all_8_roles(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_when_student_already_has_target_faculty_role(tmp_path):
     """
     Ensures that when a student manually self-assigned their target faculty role in Discord,
@@ -1098,20 +1021,14 @@ async def test_perform_verification_when_student_already_has_target_faculty_role
     guild.me.top_role = MagicMock()
 
     # Pre-existing faculty role in member.roles
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 5
+    fac_role = make_role("FOCS", 5)
     fac_role.__ge__.return_value = False
     guild.roles = [fac_role]
 
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
+    camp_role = make_role("KL Main Campus", 4)
     camp_role.__ge__.return_value = False
 
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Diploma"
-    lvl_role.position = 3
+    lvl_role = make_role("Diploma", 3)
     lvl_role.__ge__.return_value = False
 
     def _create_role_side_effect(**kwargs):
@@ -1178,7 +1095,6 @@ async def test_perform_verification_when_student_already_has_target_faculty_role
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_when_student_has_conflicting_faculty_role(tmp_path):
     """
     Ensures that when a student manually self-assigned the WRONG faculty role (e.g. FAFB),
@@ -1193,24 +1109,16 @@ async def test_perform_verification_when_student_has_conflicting_faculty_role(tm
     guild.me.top_role = MagicMock()
 
     # Wrong faculty role manually self-assigned earlier
-    wrong_role = MagicMock(spec=discord.Role)
-    wrong_role.name = "FAFB"
-    wrong_role.position = 5
+    wrong_role = make_role("FAFB", 5)
     wrong_role.__ge__.return_value = False
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 5
+    focs_role = make_role("FOCS", 5)
     focs_role.__ge__.return_value = False
 
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
+    camp_role = make_role("KL Main Campus", 4)
     camp_role.__ge__.return_value = False
 
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Diploma"
-    lvl_role.position = 3
+    lvl_role = make_role("Diploma", 3)
     lvl_role.__ge__.return_value = False
 
     guild.roles = [wrong_role]
@@ -1266,7 +1174,6 @@ async def test_perform_verification_when_student_has_conflicting_faculty_role(tm
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_cpus_faculty_and_foundation_level_domain_isolation():
     """Verifies that CPUS (faculty) and Foundation (study level) roles never match or collide."""
     bot = MagicMock()
@@ -1303,7 +1210,6 @@ async def test_cpus_faculty_and_foundation_level_domain_isolation():
     assert service._match_study_level_role_in_list([role_foundation_studies], "Foundation") == role_foundation_studies
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_does_not_delete_foundation_when_cpus_exists(tmp_path):
     """Verifies that self-healing deduplication treats CPUS and Foundation as separate categories and never deletes either."""
     bot = MagicMock()
@@ -1356,7 +1262,6 @@ async def test_reconcile_duplicate_roles_does_not_delete_foundation_when_cpus_ex
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_for_cpus_and_foundation_students(tmp_path):
     """Verifies that self-healing role sync maintains both CPUS faculty and Foundation level roles simultaneously."""
     bot = MagicMock()
@@ -1438,11 +1343,8 @@ async def test_reconcile_verified_members_for_cpus_and_foundation_students(tmp_p
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_unverify_member_cross_server(tmp_path):
+async def test_unverify_member_cross_server(db):
     """Unverify member removes faculty, campus, level, and alumni roles across all mutual guilds."""
-    db = Database(str(tmp_path / "unverify_cross_server.db"))
-    await db.connect()
 
     bot = MagicMock()
     rate_limiter = RateLimiter()
@@ -1465,17 +1367,11 @@ async def test_unverify_member_cross_server(tmp_path):
     bot_m1.top_role = bot_top1
     g1.me = bot_m1
 
-    focs_r1 = MagicMock(spec=discord.Role)
-    focs_r1.name = "FOCS"
-    focs_r1.position = 5
+    focs_r1 = make_role("FOCS", 5)
 
-    camp_r1 = MagicMock(spec=discord.Role)
-    camp_r1.name = "KL Main Campus"
-    camp_r1.position = 4
+    camp_r1 = make_role("KL Main Campus", 4)
 
-    alumni_r1 = MagicMock(spec=discord.Role)
-    alumni_r1.name = "TARUMT Alumni"
-    alumni_r1.position = 3
+    alumni_r1 = make_role("TARUMT Alumni", 3)
 
     m_g1 = MagicMock(spec=discord.Member)
     m_g1.id = user_id
@@ -1494,9 +1390,7 @@ async def test_unverify_member_cross_server(tmp_path):
     bot_m2.top_role = bot_top2
     g2.me = bot_m2
 
-    focs_r2 = MagicMock(spec=discord.Role)
-    focs_r2.name = "FOCS"
-    focs_r2.position = 6
+    focs_r2 = make_role("FOCS", 6)
 
     m_g2 = MagicMock(spec=discord.Member)
     m_g2.id = user_id
@@ -1514,10 +1408,8 @@ async def test_unverify_member_cross_server(tmp_path):
 
     # DB record is gone
     assert await db.get_verification_by_user(user_id) is None
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     """
     Tier 1 (Non-email verified):
@@ -1544,9 +1436,7 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     bot_top1.position = 20
     bot_m1.top_role = bot_top1
     g_opt_out.me = bot_m1
-    r_focs1 = MagicMock(spec=discord.Role)
-    r_focs1.name = "FOCS"
-    r_focs1.position = 5
+    r_focs1 = make_role("FOCS", 5)
     g_opt_out.roles = [r_focs1]
 
     m1 = MagicMock(spec=discord.Member)
@@ -1565,9 +1455,7 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     bot_top2.position = 20
     bot_m2.top_role = bot_top2
     g_opt_in.me = bot_m2
-    r_focs2 = MagicMock(spec=discord.Role)
-    r_focs2.name = "FOCS"
-    r_focs2.position = 5
+    r_focs2 = make_role("FOCS", 5)
     g_opt_in.roles = [r_focs2]
 
     m2 = MagicMock(spec=discord.Member)
@@ -1607,7 +1495,6 @@ async def test_tiered_verification_opt_in_vs_opt_out(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_path):
     """
     Self-healing:
@@ -1632,12 +1519,8 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     bot_m.top_role = bot_top
     guild.me = bot_m
 
-    focs_role = MagicMock(spec=discord.Role)
-    focs_role.name = "FOCS"
-    focs_role.position = 5
-    kl_role = MagicMock(spec=discord.Role)
-    kl_role.name = "KL Main Campus"
-    kl_role.position = 4
+    focs_role = make_role("FOCS", 5)
+    kl_role = make_role("KL Main Campus", 4)
     guild.roles = [focs_role, kl_role]
 
     await db.set_guild_email_verification(guild.id, enabled=True)
@@ -1745,7 +1628,6 @@ async def test_reconcile_self_healing_email_policy_and_unverified_cleanup(tmp_pa
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_circuit_breaker_tripped(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1807,7 +1689,6 @@ async def test_mass_revocation_circuit_breaker_tripped(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_execution_and_rejection(tmp_path):
     bot = MagicMock()
     guild = MagicMock(spec=discord.Guild)
@@ -1893,7 +1774,6 @@ async def test_mass_revocation_execution_and_rejection(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_member_lookup_skips_rest_call_for_chunked_guilds():
     bot = MagicMock()
     service = VerificationService(bot, MagicMock(), "secret", RateLimiter())
@@ -1917,7 +1797,6 @@ async def test_member_lookup_skips_rest_call_for_chunked_guilds():
     chunked.fetch_member.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_transition_preserves_email_attestation_and_reports_sync_notices(tmp_path):
     bot = MagicMock()
     db = Database(str(tmp_path / "transition_email.db"))
@@ -1952,7 +1831,6 @@ async def test_transition_preserves_email_attestation_and_reports_sync_notices(t
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_transition_persists_newly_attested_email(tmp_path):
     db = Database(str(tmp_path / "transition_new_email.db"))
     await db.connect()
@@ -1975,7 +1853,6 @@ async def test_transition_persists_newly_attested_email(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_transition_collision_rolls_back_transition_row(tmp_path):
     db = Database(str(tmp_path / "transition_collision.db"))
     await db.connect()
@@ -2021,7 +1898,6 @@ def _mass_guild(guild_id: int, member_ids: list[int], manage_roles: bool = True)
     return guild, members
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_state_machine_guards(tmp_path):
     import asyncio
 
@@ -2063,7 +1939,6 @@ async def test_mass_revocation_state_machine_guards(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_mass_revocation_rechecks_members_before_stripping(tmp_path):
     db = Database(str(tmp_path / "mass_recheck.db"))
     await db.connect()
@@ -2113,7 +1988,6 @@ def _bot_guild(gid=4242):
     return guild
 
 
-@pytest.mark.asyncio
 async def test_reconcile_duplicate_roles_keeps_duplicate_when_migration_fails(tmp_path):
     guild = _bot_guild()
     primary, dup = _role("FOCS", 1001, 15), _role("focs", 1002, 2)
@@ -2137,8 +2011,7 @@ async def test_reconcile_duplicate_roles_keeps_duplicate_when_migration_fails(tm
         await db.close()
 
 
-@pytest.mark.asyncio
-async def test_rollback_assigned_roles_matches_exact_names_only(tmp_path):
+async def test_rollback_assigned_roles_matches_exact_names_only():
     guild = _bot_guild()
     focs, cs, kl = _role("FOCS"), _role("CS"), _role("KL Main Campus")
     member = MagicMock(spec=discord.Member)
@@ -2158,7 +2031,6 @@ async def test_rollback_assigned_roles_matches_exact_names_only(tmp_path):
     assert cs not in removed
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_rolls_back_on_generic_db_error(tmp_path):
     db = Database(str(tmp_path / "generic_db_err.db"))
     await db.connect()
@@ -2179,7 +2051,6 @@ async def test_perform_verification_rolls_back_on_generic_db_error(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_same_id_reverification_preserves_extended_card_expiry(tmp_path):
     db = Database(str(tmp_path / "keep_expiry.db"))
     await db.connect()
@@ -2198,7 +2069,6 @@ async def test_same_id_reverification_preserves_extended_card_expiry(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_verified_members_keeps_db_campus_code(tmp_path):
     guild = _bot_guild()
     focs, pahang = _role("FOCS", position=10), _role("Pahang Branch", position=8)
@@ -2227,8 +2097,7 @@ def test_pre_u_student_alias_never_matches_cpus_faculty():
         assert VerificationService._match_faculty_role_in_list([_role(name)], "CPUS") is None
 
 
-@pytest.mark.asyncio
-async def test_strip_all_roles_includes_configured_guest_role(tmp_path):
+async def test_strip_all_roles_includes_configured_guest_role():
     guild = _bot_guild()
     custom_guest = _role("Campus Friends", position=3)
     member = MagicMock(spec=discord.Member)
@@ -2241,7 +2110,6 @@ async def test_strip_all_roles_includes_configured_guest_role(tmp_path):
     assert "Campus Friends" in removed
 
 
-@pytest.mark.asyncio
 async def test_backfill_branch_roles_uses_level_for_programme_code(tmp_path):
     db = Database(str(tmp_path / "backfill_level.db"))
     await db.connect()

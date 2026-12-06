@@ -7,7 +7,6 @@ from tarveri.database import Database
 from tarveri.services.guest_service import GuestService, generate_code_string
 
 
-@pytest.mark.asyncio
 async def test_generate_code_format():
     code = generate_code_string()
     assert code.startswith("TAR-")
@@ -17,11 +16,7 @@ async def test_generate_code_format():
         assert ch not in code
 
 
-@pytest.mark.asyncio
-async def test_create_and_validate_referral_code(tmp_path):
-    db_path = str(tmp_path / "guest_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_create_and_validate_referral_code(db):
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -62,14 +57,8 @@ async def test_create_and_validate_referral_code(tmp_path):
     is_valid_wrong_guild, err_wg, _ = await service.validate_referral_code(111222, code)
     assert is_valid_wrong_guild is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_ticket_approval_and_rejection_lifecycle(tmp_path):
-    db_path = str(tmp_path / "ticket_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_guest_ticket_approval_and_rejection_lifecycle(db):
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -206,14 +195,8 @@ async def test_guest_ticket_approval_and_rejection_lifecycle(tmp_path):
     ticket2_after = await db.get_guest_ticket_by_id(ticket2["ticket_id"])
     assert ticket2_after["status"] == "REJECTED"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_get_or_create_guest_role_finds_existing(tmp_path):
-    db_path = str(tmp_path / "role_reuse_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_get_or_create_guest_role_finds_existing(db):
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db)
@@ -246,14 +229,8 @@ async def test_get_or_create_guest_role_finds_existing(tmp_path):
     guild.create_role.assert_called_once()
     assert guild.create_role.call_args[1]["name"] == "Guest(Approved)"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_handle_member_leave_or_ban_revokes_guest_access(tmp_path):
-    db_path = str(tmp_path / "guest_leave_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_handle_member_leave_or_ban_revokes_guest_access(db):
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db)
@@ -323,15 +300,9 @@ async def test_handle_member_leave_or_ban_revokes_guest_access(tmp_path):
     assert "banned from the server" in thread2.send.call_args[0][0]
     thread2.edit.assert_called_once_with(archived=True, locked=True, reason="TARVeri: Applicant banned from server")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_referral_edge_scenarios(tmp_path):
+async def test_referral_edge_scenarios(db):
     """Tests all edge scenarios for referral codes and guest review tickets."""
-    db_path = str(tmp_path / "edge_scenarios.db")
-    db = Database(db_path)
-    await db.connect()
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -444,22 +415,10 @@ async def test_referral_edge_scenarios(tmp_path):
 
     # Referral code should also be revoked
     code_record = await db.get_referral_code(ref_code, guild.id)
-    assert code_record["status"] in ("BANNED", "REVOKED", "PENDING_APPROVAL")
-
-    # Edge Scenario 6: Expired referral code
-    _, exp_code = await service.create_referral_code(guild.id, student_referrer, ttl_hours=24)
-    # Manually set expired timestamp
-    await db._conn.execute("UPDATE referral_codes SET expires_at = '2020-01-01 00:00:00' WHERE code = ?", (exp_code,))
-    await db._conn.commit()
-
-    await db.close()
+    assert code_record["status"] == "BANNED"
 
 
-@pytest.mark.asyncio
-async def test_get_admin_role_or_fallback_and_auto_invite(tmp_path):
-    db_path = str(tmp_path / "admin_discovery_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_get_admin_role_or_fallback_and_auto_invite(db):
 
     bot = MagicMock()
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -542,14 +501,8 @@ async def test_get_admin_role_or_fallback_and_auto_invite(tmp_path):
     assert owner_member.id in added_user_ids
     assert admin_perm_member.id in added_user_ids
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_online_detection_and_authority_tagging(tmp_path):
-    db_path = str(tmp_path / "online_tag_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_admin_online_detection_and_authority_tagging(db):
 
     bot = MagicMock()
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -625,14 +578,8 @@ async def test_admin_online_detection_and_authority_tagging(tmp_path):
     # Ordered by authority: senior_admin first, then online_mod
     assert tag_multiple_online == "<@9992>, <@9993>"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_ticket_escalation_lifecycle(tmp_path):
-    db_path = str(tmp_path / "escalation_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_ticket_escalation_lifecycle(db):
 
     bot = MagicMock()
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -770,14 +717,8 @@ async def test_ticket_escalation_lifecycle(tmp_path):
     service.stop_escalation_task()
     assert service._escalation_task is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_reconcile_downtime_state(tmp_path):
-    db_path = str(tmp_path / "downtime_sync_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_reconcile_downtime_state(db):
 
     bot = MagicMock()
     service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -878,14 +819,8 @@ async def test_reconcile_downtime_state(tmp_path):
     ref_exp = await db.get_referral_code("TAR-EXPIRED", guild.id)
     assert ref_exp["status"] == "EXPIRED"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_find_parent_review_channel_heals_stale_review_channel(tmp_path):
-    db_path = str(tmp_path / "stale_review_ch.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_find_parent_review_channel_heals_stale_review_channel(db):
 
     bot = MagicMock()
     service = GuestService(bot, db)
@@ -920,14 +855,8 @@ async def test_find_parent_review_channel_heals_stale_review_channel(tmp_path):
     settings = await db.get_guild_settings(guild.id)
     assert settings[3] is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_reconcile_downtime_state_handles_manual_guest_grant(tmp_path):
-    db_path = str(tmp_path / "manual_grant_reconcile.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_reconcile_downtime_state_handles_manual_guest_grant(db):
 
     bot = MagicMock()
     service = GuestService(bot, db)
@@ -987,14 +916,8 @@ async def test_reconcile_downtime_state_handles_manual_guest_grant(tmp_path):
         locked=True, archived=True, reason="TARVeri: Guest role was already granted to applicant"
     )
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_find_parent_review_channel_skips_admin_locked_channels(tmp_path):
-    db_path = str(tmp_path / "admin_skip.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_find_parent_review_channel_skips_admin_locked_channels(db):
 
     bot = MagicMock()
     service = GuestService(bot, db)
@@ -1058,14 +981,8 @@ async def test_find_parent_review_channel_skips_admin_locked_channels(tmp_path):
     # Must pick help_ch, NOT admin_ch
     assert resolved_ch == help_ch
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_find_parent_review_channel_auto_creates_ask_for_help_channel(tmp_path):
-    db_path = str(tmp_path / "auto_create_ch.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_find_parent_review_channel_auto_creates_ask_for_help_channel(db):
 
     bot = MagicMock()
     service = GuestService(bot, db)
@@ -1107,14 +1024,8 @@ async def test_find_parent_review_channel_auto_creates_ask_for_help_channel(tmp_
     # Verify welcome message was sent to the new channel
     created_ch.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_close_guest_ticket_manually_without_kicking(tmp_path):
-    db_path = str(tmp_path / "manual_close.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_close_guest_ticket_manually_without_kicking(db):
 
     bot = MagicMock()
     service = GuestService(bot, db)
@@ -1173,10 +1084,7 @@ async def test_close_guest_ticket_manually_without_kicking(tmp_path):
     ref = await db.get_referral_code("TAR-MANUAL", guild.id)
     assert ref["status"] == "CLOSED"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_safe_close_and_archive_thread_with_manage_threads(tmp_path):
     db_path = str(tmp_path / "thread_close_success.db")
     db = Database(db_path)
@@ -1222,7 +1130,6 @@ async def test_safe_close_and_archive_thread_with_manage_threads(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_safe_close_and_archive_thread_fallback_on_forbidden(tmp_path):
     db_path = str(tmp_path / "thread_close_fallback.db")
     db = Database(db_path)
@@ -1277,7 +1184,6 @@ async def test_safe_close_and_archive_thread_fallback_on_forbidden(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_safe_close_and_archive_thread_unarchives_first_if_already_archived(tmp_path):
     db_path = str(tmp_path / "thread_unarchive_first.db")
     db = Database(db_path)
@@ -1319,7 +1225,6 @@ async def test_safe_close_and_archive_thread_unarchives_first_if_already_archive
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_reconcile_resolved_ticket_threads(tmp_path):
     db_path = str(tmp_path / "reconcile_threads.db")
     db = Database(db_path)
@@ -1395,7 +1300,6 @@ async def test_reconcile_resolved_ticket_threads(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_bare_lowercase_referral_code_is_consumed_once(tmp_path):
     """Regression: `abc123` must lock the stored `TAR-ABC123` row, not leave it ACTIVE for reuse."""
     from tarveri.db.guest_repo import normalize_referral_code
@@ -1451,10 +1355,7 @@ async def test_bare_lowercase_referral_code_is_consumed_once(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_pending_approval_referral_revoke_expire_and_revert(tmp_path):
-    db = Database(str(tmp_path / "pending_ref.db"))
-    await db.connect()
+async def test_pending_approval_referral_revoke_expire_and_revert(db):
     past = "2000-01-01 00:00:00"
     future = "2999-01-01 00:00:00"
 
@@ -1481,13 +1382,8 @@ async def test_pending_approval_referral_revoke_expire_and_revert(tmp_path):
     rec = await db.get_referral_code("TAR-PEND03", 1)
     assert (rec["status"], rec["used_by_discord_id"], rec["used_at"]) == ("ACTIVE", None, None)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_channel_owner_and_applicant_edge_cases(tmp_path):
-    db = Database(str(tmp_path / "guest_edges.db"))
-    await db.connect()
+async def test_guest_channel_owner_and_applicant_edge_cases(db):
     service = GuestService(MagicMock(spec=discord.Client), db, admin_role_name="TARVeri Admin")
 
     guild = MagicMock(spec=discord.Guild)
@@ -1525,10 +1421,7 @@ async def test_guest_channel_owner_and_applicant_edge_cases(tmp_path):
     assert ok is False
     assert (await db.get_guest_ticket_by_id(ticket_id))["status"] == "OPEN"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_role_manager_drops_permissions_bot_lacks():
     from tarveri.services.role_manager import RoleManager
 
@@ -1555,7 +1448,6 @@ def _role(role_id, name, *, admin=False, manage_guild=False):
     return r
 
 
-@pytest.mark.asyncio
 async def test_get_admin_role_or_fallback_prefers_captured_role_id(tmp_path):
     db = Database(str(tmp_path / "captured_admin.db"))
     await db.connect()
@@ -1573,7 +1465,6 @@ async def test_get_admin_role_or_fallback_prefers_captured_role_id(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_get_admin_role_or_fallback_ignores_unprivileged_name_match_without_capture(tmp_path):
     db = Database(str(tmp_path / "no_captured_admin.db"))
     await db.connect()

@@ -161,7 +161,6 @@ def archive_old_logs(
                 tmp_archive_path = tmp_f.name
 
             try:
-                existing_member_names: set[str] = set()
                 with tarfile.open(tmp_archive_path, "w:gz") as tar_out:
                     if os.path.isfile(archive_path):
                         with tarfile.open(archive_path, "r:gz") as tar_in:
@@ -170,12 +169,10 @@ def archive_old_logs(
                                     extracted = tar_in.extractfile(member)
                                     if extracted is not None:
                                         tar_out.addfile(member, extracted)
-                                        existing_member_names.add(member.name)
 
                     # Add new log files
                     for entry_name, src_path in files_to_add.items():
                         tar_out.add(src_path, arcname=entry_name)
-                        existing_member_names.add(entry_name)
 
                 # Verify temporary archive is readable and contains all members
                 with tarfile.open(tmp_archive_path, "r:gz") as verify_tar:

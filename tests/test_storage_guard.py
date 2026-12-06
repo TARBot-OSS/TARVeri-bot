@@ -30,8 +30,7 @@ def mock_settings(tmp_path):
     )
 
 
-@pytest.mark.asyncio
-async def test_storage_usage_under_limit(mock_settings, tmp_path):
+async def test_storage_usage_under_limit(mock_settings):
     db = Database(mock_settings.db_path)
     await db.connect()
     try:
@@ -49,7 +48,6 @@ async def test_storage_usage_under_limit(mock_settings, tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_storage_usage_critical_triggers_sentry_and_self_healing(mock_settings, tmp_path):
     db = Database(mock_settings.db_path)
     await db.connect()
@@ -85,7 +83,6 @@ async def test_storage_usage_critical_triggers_sentry_and_self_healing(mock_sett
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_storage_guard_lifecycle(mock_settings):
     db = Database(mock_settings.db_path)
     service = StorageGuardService(db=db, settings=mock_settings)
@@ -99,7 +96,6 @@ async def test_storage_guard_lifecycle(mock_settings):
     assert service._task is None
 
 
-@pytest.mark.asyncio
 async def test_self_heal_prunes_before_truncating_wal(mock_settings):
     from unittest.mock import AsyncMock
 

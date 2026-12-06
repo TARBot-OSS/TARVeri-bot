@@ -2,21 +2,17 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
+from conftest import make_interaction, make_role
 
 from tarveri.cogs.admin_cog import AdminCog
 from tarveri.config import SRC_ROLES
-from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
 
 
-@pytest.mark.asyncio
-async def test_concurrent_faculty_role_creation_idempotency(tmp_path):
+async def test_concurrent_faculty_role_creation_idempotency(db):
     """Simulate 10 concurrent coroutines requesting a faculty role; exactly 1 role creation occurs."""
-    db = Database(str(tmp_path / "idempotency_faculty.db"))
-    await db.connect()
 
     bot = MagicMock(spec=discord.Client)
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -53,14 +49,9 @@ async def test_concurrent_faculty_role_creation_idempotency(tmp_path):
     # create_role should have been invoked exactly ONCE
     assert guild.create_role.call_count == 1
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_concurrent_guest_role_creation_idempotency(tmp_path):
+async def test_concurrent_guest_role_creation_idempotency(db):
     """Simulate 10 concurrent coroutines requesting a guest role; exactly 1 role creation occurs."""
-    db = Database(str(tmp_path / "idempotency_guest.db"))
-    await db.connect()
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db)
@@ -94,14 +85,9 @@ async def test_concurrent_guest_role_creation_idempotency(tmp_path):
 
     assert guild.create_role.call_count == 1
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_concurrent_src_roles_restoration_idempotency(tmp_path):
+async def test_concurrent_src_roles_restoration_idempotency(db):
     """Simulate concurrent restore_src_roles calls; no duplicated SRC roles created."""
-    db = Database(str(tmp_path / "idempotency_src.db"))
-    await db.connect()
 
     bot = MagicMock(spec=discord.Client)
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -137,14 +123,9 @@ async def test_concurrent_src_roles_restoration_idempotency(tmp_path):
     assert guild.create_role.call_count == len(SRC_ROLES)
     assert len(guild.roles) == len(SRC_ROLES)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_ticket_resolution_cas_idempotency(tmp_path):
+async def test_guest_ticket_resolution_cas_idempotency(db):
     """Simulate two racing admins approving/rejecting the same ticket at the same moment."""
-    db = Database(str(tmp_path / "idempotency_ticket.db"))
-    await db.connect()
 
     bot = MagicMock(spec=discord.Client)
     service = GuestService(bot, db)
@@ -158,9 +139,7 @@ async def test_guest_ticket_resolution_cas_idempotency(tmp_path):
     guild.me.guild_permissions.manage_roles = True
     guild.me.guild_permissions.kick_members = True
 
-    guest_role = MagicMock(spec=discord.Role)
-    guest_role.name = "Guest(Approved)"
-    guest_role.position = 1
+    guest_role = make_role("Guest(Approved)", 1)
     guild.roles.append(guest_role)
 
     applicant = MagicMock(spec=discord.Member)
@@ -211,24 +190,24 @@ async def test_guest_ticket_resolution_cas_idempotency(tmp_path):
     final_ticket = await db.get_guest_ticket_by_id(ticket_id)
     assert final_ticket["status"] in ("APPROVED", "REJECTED")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_admin_unverify_idempotent_multiple_runs(tmp_path):
+async def test_admin_unverify_idempotent_multiple_runs(db):
     """Admin unverify can be run repeatedly without error on any state."""
-    db = Database(str(tmp_path / "idempotency_unverify.db"))
-    await db.connect()
 
     bot = MagicMock()
-    service = MagicMock()
+    rate_limiter = RateLimiter(max_attempts=3, window_seconds=60)
+    service = VerificationService(bot, db, "secret", rate_limiter)
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[])
     service.get_or_fetch_member = AsyncMock(return_value=None)
-    rate_limiter = RateLimiter(max_attempts=3, window_seconds=60)
     cog = AdminCog(bot, db, service, rate_limiter, admin_role_name="TARVeri Admin")
 
     guild = MagicMock(spec=discord.Guild)
     guild.name = "Campus Guild"
+    bot_top = MagicMock(spec=discord.Role)
+    bot_top.position = 10
+    guild.me = MagicMock(spec=discord.Member)
+    guild.me.guild_permissions.manage_roles = True
+    guild.me.top_role = bot_top
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
 
@@ -236,11 +215,7 @@ async def test_admin_unverify_idempotent_multiple_runs(tmp_path):
     target_user.id = 999888
     target_user.mention = "<@999888>"
 
-    interaction = MagicMock(spec=discord.Interaction)
-    interaction.guild = guild
-    interaction.user = admin_user
-    interaction.response.defer = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction = make_interaction(guild, admin_user)
 
     # 1st call on unverified user
     await cog.unverify.callback(cog, interaction, user=target_user)
@@ -249,8 +224,7 @@ async def test_admin_unverify_idempotent_multiple_runs(tmp_path):
     # Now verify user
     await db.record_verification(target_user.id, "hash_idem", "M")
     member = MagicMock(spec=discord.Member)
-    faculty_role = MagicMock(spec=discord.Role)
-    faculty_role.name = "FOCS"
+    faculty_role = make_role("FOCS", 5)
     member.roles = [faculty_role]
     member.remove_roles = AsyncMock()
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[guild])
@@ -260,6 +234,7 @@ async def test_admin_unverify_idempotent_multiple_runs(tmp_path):
     interaction.followup.send.reset_mock()
     await cog.unverify.callback(cog, interaction, user=target_user)
     assert "Successfully unverified" in interaction.followup.send.call_args[0][0]
+    member.remove_roles.assert_awaited_once()
     assert await db.get_verification_by_user(target_user.id) is None
 
     # 3rd call immediately after (idempotent repeat on cleared user)
@@ -267,5 +242,3 @@ async def test_admin_unverify_idempotent_multiple_runs(tmp_path):
     interaction.followup.send.reset_mock()
     await cog.unverify.callback(cog, interaction, user=target_user)
     assert "is not verified" in interaction.followup.send.call_args[0][0]
-
-    await db.close()

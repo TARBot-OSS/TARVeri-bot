@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import logging
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 import discord
 from discord import app_commands
@@ -15,10 +15,7 @@ from tarveri.cogs.admin.groups import admin_group
 from tarveri.cogs.admin_dashboard import AdminDashboardView
 from tarveri.cogs.admin_dashboard_modals import NOT_IN_GUILD_MSG
 from tarveri.config import (
-    CAMPUS_ROLE_NAMES,
     CAMPUS_ROLES,
-    FACULTY_ROLE_NAMES,
-    STUDY_LEVEL_ROLE_NAMES,
     STUDY_LEVEL_ROLES,
     get_configured_tz,
     resolve_campus_role,
@@ -91,94 +88,18 @@ class AdminUserCommands:
             schedule_ttl_delete(interaction, delay=60.0)
             return
 
-        unverify_fn = getattr(self.service, "unverify_member", None)
-        if callable(unverify_fn) and (
-            inspect.iscoroutinefunction(unverify_fn)
-            or getattr(type(unverify_fn), "__name__", "") in ("AsyncMock", "AsyncMockMixin")
-            or getattr(type(self.service), "__name__", "") not in ("MagicMock", "Mock")
-        ):
-            res = await self.service.unverify_member(
-                user_id=user.id,
-                admin=interaction.user,
-                current_guild=interaction.guild,
-                reason=reason or "No reason provided",
-            )
-            if not res.get("success"):
-                await interaction.followup.send(f"❌ {user.mention} is not verified.", ephemeral=True)
-                schedule_ttl_delete(interaction, delay=60.0)
-                return
-
-            roles_removed_servers = res.get("roles_removed", [])
-            report = f"✅ **Successfully unverified {user.mention} (ID: `{user.id}`).**\n"
-            if reason:
-                report += f"• **Reason:** *{reason}*\n"
-            if roles_removed_servers:
-                report += f"• **Roles removed in {len(roles_removed_servers)} server(s):** {', '.join(roles_removed_servers)}\n"
-            else:
-                report += "• **Roles removed:** None (member not found or had no roles)\n"
-            report += "• **Rate Limiter:** Reset successfully. The user may now verify a new ID."
-
-            await interaction.followup.send(report, ephemeral=True)
-            schedule_ttl_delete(interaction, delay=60.0)
-            return
-
-        verif = await self.db.get_verification_by_user(user.id)
-        if not verif:
+        res = await self.service.unverify_member(
+            user_id=user.id,
+            admin=interaction.user,
+            current_guild=interaction.guild,
+            reason=reason or "No reason provided",
+        )
+        if not res.get("success"):
             await interaction.followup.send(f"❌ {user.mention} is not verified.", ephemeral=True)
             schedule_ttl_delete(interaction, delay=60.0)
             return
 
-        mutual_guilds = await self.service.get_mutual_guilds_for_user(user.id)
-        roles_removed_servers = []
-
-        for guild in mutual_guilds:
-            member = await self.service.get_or_fetch_member(guild, user.id)
-            if not member:
-                continue
-
-            roles_to_remove = [
-                r
-                for r in getattr(member, "roles", [])
-                if any(self.service._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                or any(self.service._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                or any(
-                    self.service._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES
-                )
-                or self.service._match_alumni_role_in_list([r]) is not None
-            ]
-
-            me = getattr(guild, "me", None)
-            can_manage = (
-                getattr(me.guild_permissions, "manage_roles", False)
-                if me and hasattr(me, "guild_permissions")
-                else False
-            )
-            bot_top = getattr(me, "top_role", None)
-            bot_pos = getattr(bot_top, "position", 0) if bot_top else 0
-
-            for role in roles_to_remove:
-                role_pos = getattr(role, "position", 0)
-                if can_manage and isinstance(bot_pos, int) and isinstance(role_pos, int) and role_pos < bot_pos:
-                    try:
-                        await member.remove_roles(
-                            role,
-                            reason=f"TARVeri: Verification unlinked by admin {interaction.user}. Reason: {reason or 'None'}",
-                        )
-                        roles_removed_servers.append(f"{guild.name} ({role.name})")
-                    except discord.HTTPException as e:
-                        logger.warning(f"Could not remove role {role.name} from {member} in {guild.name}: {e}")
-
-        await self.db.delete_verification(user.id)
-        self.rate_limiter.reset(user.id)
-
-        await self.db.log(
-            "WARNING",
-            "MEMBER_UNVERIFIED",
-            f"Admin {interaction.user} unverified member {user} (ID: {user.id}). Reason: {reason or 'No reason provided'}",
-            guild=interaction.guild,
-            user_id=user.id,
-        )
-
+        roles_removed_servers = res.get("roles_removed", [])
         report = f"✅ **Successfully unverified {user.mention} (ID: `{user.id}`).**\n"
         if reason:
             report += f"• **Reason:** *{reason}*\n"
@@ -569,15 +490,6 @@ class AdminUserCommands:
         await interaction.followup.send(embed=embed, ephemeral=True)
         schedule_ttl_delete(interaction, delay=90.0)
 
-    # Legacy alias
-    async def guest_tickets(
-        self,
-        interaction: discord.Interaction,
-        status: str | None = None,
-        limit: app_commands.Range[int, 1, 20] = 10,
-    ) -> None:
-        await self.tickets(interaction, status=status, limit=limit)
-
     # ==========================================
     # 🔒 14. Manual Ticket Closure
     # ==========================================
@@ -652,17 +564,7 @@ class AdminUserCommands:
             status_str = ticket_data.get("status", "UNKNOWN")
             ticket_ch_id = ticket_data.get("channel_id")
 
-            thread = None
-            if isinstance(interaction.channel, discord.Thread) and interaction.channel.id == ticket_ch_id:
-                thread = interaction.channel
-            elif ticket_ch_id:
-                if hasattr(interaction.guild, "get_thread"):
-                    thread = interaction.guild.get_thread(ticket_ch_id)
-                if not thread and hasattr(guest_svc, "_get_or_fetch_thread"):
-                    res = guest_svc._get_or_fetch_thread(interaction.guild, ticket_ch_id)
-                    thread = await res if inspect.isawaitable(res) else res
-                if not thread and hasattr(interaction.guild, "get_channel"):
-                    thread = interaction.guild.get_channel(ticket_ch_id)
+            thread = await self._resolve_ticket_thread(interaction, guest_svc, ticket_ch_id)
 
             # If the thread exists and is unarchived or unlocked, cleanly archive it!
             if (
@@ -671,52 +573,17 @@ class AdminUserCommands:
                 and (not getattr(thread, "archived", False) or not getattr(thread, "locked", False))
             ):
                 reason_note = f'\n> **Reason:** *"{reason.strip()}"*' if reason and reason.strip() else ""
-                try:
-                    res = thread.send(
-                        f"🔒 **Ticket thread archived by {interaction.user.mention} via `/admin close_ticket`.**\n"
-                        f"*(Ticket was previously recorded as `{status_str}`)*{reason_note}\n\n"
-                        f"This thread is now locked and archived."
-                    )
-                    if inspect.isawaitable(res):
-                        await res
-                except (discord.HTTPException, Exception) as exc:
-                    logger.debug("Failed sending thread closure message: %s", exc)
-
-                # Try to update the review embed on the root message
-                try:
-                    from tarveri.cogs.guest_cog import build_review_embed
-
-                    applicant_member = interaction.guild.get_member(ticket_data["applicant_id"])
-                    embed = build_review_embed(
-                        ticket_data, interaction.guild, applicant_member, status_override=status_str
-                    )
-                    starter_msg = getattr(thread, "starter_message", None)
-                    if starter_msg and starter_msg.author.id == self.bot.user.id and hasattr(starter_msg, "edit"):
-                        res = starter_msg.edit(embed=embed, view=discord.ui.View())
-                        if inspect.isawaitable(res):
-                            await res
-                except Exception as exc:
-                    logger.debug("Failed updating starter message embed: %s", exc)
-
-                await asyncio.sleep(1)
-                if hasattr(guest_svc, "safe_close_and_archive_thread"):
-                    res = guest_svc.safe_close_and_archive_thread(
-                        thread,
-                        reason=f"TARVeri: Archived by {interaction.user} (status: {status_str})",
-                    )
-                    if inspect.isawaitable(res):
-                        await res
-                elif hasattr(thread, "edit"):
-                    try:
-                        res = thread.edit(
-                            locked=True,
-                            archived=True,
-                            reason=f"TARVeri: Archived by {interaction.user} (status: {status_str})",
-                        )
-                        if inspect.isawaitable(res):
-                            await res
-                    except Exception as exc:
-                        logger.warning("Failed locking/archiving thread: %s", exc)
+                await self._archive_ticket_thread(
+                    interaction,
+                    guest_svc,
+                    thread,
+                    ticket_data,
+                    notice=f"🔒 **Ticket thread archived by {interaction.user.mention} via `/admin close_ticket`.**\n"
+                    f"*(Ticket was previously recorded as `{status_str}`)*{reason_note}\n\n"
+                    f"This thread is now locked and archived.",
+                    status_override=status_str,
+                    archive_reason=f"TARVeri: Archived by {interaction.user} (status: {status_str})",
+                )
 
                 if hasattr(guest_svc, "_cleanup_channel_overwrites"):
                     await guest_svc._cleanup_channel_overwrites(interaction.guild, ticket_data)
@@ -744,73 +611,96 @@ class AdminUserCommands:
 
         if success:
             ticket_ch_id = ticket_data.get("channel_id")
-            thread = None
-            if isinstance(interaction.channel, discord.Thread) and interaction.channel.id == ticket_ch_id:
-                thread = interaction.channel
-            elif ticket_ch_id:
-                if hasattr(interaction.guild, "get_thread"):
-                    thread = interaction.guild.get_thread(ticket_ch_id)
-                if not thread and hasattr(guest_svc, "_get_or_fetch_thread"):
-                    res = guest_svc._get_or_fetch_thread(interaction.guild, ticket_ch_id)
-                    thread = await res if inspect.isawaitable(res) else res
-                if not thread and hasattr(interaction.guild, "get_channel"):
-                    thread = interaction.guild.get_channel(ticket_ch_id)
+            thread = await self._resolve_ticket_thread(interaction, guest_svc, ticket_ch_id)
 
             # If inside the thread (or thread is accessible), post closure notice and lock/archive
             if thread and (isinstance(thread, discord.Thread) or hasattr(thread, "send")):
                 reason_note = f'\n> **Reason:** *"{reason.strip()}"*' if reason and reason.strip() else ""
-                try:
-                    res = thread.send(
-                        f"🔒 **Ticket manually closed by {interaction.user.mention} via `/admin close_ticket`.**\n"
-                        f"*(Applicant remains in the server; no role changes or kicks executed)*{reason_note}\n\n"
-                        f"This thread will be locked and archived."
-                    )
-                    if inspect.isawaitable(res):
-                        await res
-                except (discord.HTTPException, Exception) as exc:
-                    logger.debug("Failed sending thread closure message: %s", exc)
-
-                # Try to update the review embed on the root message if found in guest_cog
-                try:
-                    updated_ticket = await self.db.get_guest_ticket_by_id(ticket_data["ticket_id"])
-                    applicant_member = interaction.guild.get_member(ticket_data["applicant_id"])
-                    if updated_ticket:
-                        from tarveri.cogs.guest_cog import build_review_embed
-
-                        embed = build_review_embed(
-                            updated_ticket, interaction.guild, applicant_member, status_override="CLOSED"
-                        )
-                        starter_msg = getattr(thread, "starter_message", None)
-                        if starter_msg and starter_msg.author.id == self.bot.user.id and hasattr(starter_msg, "edit"):
-                            res = starter_msg.edit(embed=embed, view=discord.ui.View())
-                            if inspect.isawaitable(res):
-                                await res
-                except Exception as exc:
-                    logger.debug("Failed updating starter message embed: %s", exc)
-
-                await asyncio.sleep(1)
-                if hasattr(guest_svc, "safe_close_and_archive_thread"):
-                    res = guest_svc.safe_close_and_archive_thread(
-                        thread,
-                        reason=f"TARVeri: Ticket closed by {interaction.user}",
-                    )
-                    if inspect.isawaitable(res):
-                        await res
-                elif hasattr(thread, "edit"):
-                    try:
-                        res = thread.edit(
-                            locked=True, archived=True, reason=f"TARVeri: Ticket closed by {interaction.user}"
-                        )
-                        if inspect.isawaitable(res):
-                            await res
-                    except Exception as exc:
-                        logger.warning("Failed locking/archiving thread: %s", exc)
+                await self._archive_ticket_thread(
+                    interaction,
+                    guest_svc,
+                    thread,
+                    ticket_data,
+                    notice=f"🔒 **Ticket manually closed by {interaction.user.mention} via `/admin close_ticket`.**\n"
+                    f"*(Applicant remains in the server; no role changes or kicks executed)*{reason_note}\n\n"
+                    f"This thread will be locked and archived.",
+                    status_override="CLOSED",
+                    archive_reason=f"TARVeri: Ticket closed by {interaction.user}",
+                    refetch=True,
+                )
 
             await interaction.followup.send(reply_msg, ephemeral=True)
         else:
             await interaction.followup.send(reply_msg, ephemeral=True)
 
         schedule_ttl_delete(interaction, delay=60.0)
+
+    async def _resolve_ticket_thread(
+        self, interaction: discord.Interaction, guest_svc: Any, ticket_ch_id: int | None
+    ) -> Any:
+        """Finds the ticket thread: current channel, guild cache, guest service fetch, then any channel."""
+        thread = None
+        if isinstance(interaction.channel, discord.Thread) and interaction.channel.id == ticket_ch_id:
+            thread = interaction.channel
+        elif ticket_ch_id:
+            if hasattr(interaction.guild, "get_thread"):
+                thread = interaction.guild.get_thread(ticket_ch_id)
+            if not thread and hasattr(guest_svc, "_get_or_fetch_thread"):
+                res = guest_svc._get_or_fetch_thread(interaction.guild, ticket_ch_id)
+                thread = await res if inspect.isawaitable(res) else res
+            if not thread and hasattr(interaction.guild, "get_channel"):
+                thread = interaction.guild.get_channel(ticket_ch_id)
+        return thread
+
+    async def _archive_ticket_thread(
+        self,
+        interaction: discord.Interaction,
+        guest_svc: Any,
+        thread: Any,
+        ticket_data: dict[str, Any],
+        *,
+        notice: str,
+        status_override: str,
+        archive_reason: str,
+        refetch: bool = False,
+    ) -> None:
+        """Posts the notice, refreshes the review embed on the starter message, then locks and archives the thread."""
+        try:
+            res = thread.send(notice)
+            if inspect.isawaitable(res):
+                await res
+        except (discord.HTTPException, Exception) as exc:
+            logger.debug("Failed sending thread closure message: %s", exc)
+
+        try:
+            embed_ticket = await self.db.get_guest_ticket_by_id(ticket_data["ticket_id"]) if refetch else ticket_data
+            if embed_ticket:
+                from tarveri.cogs.guest_cog import build_review_embed
+
+                applicant_member = interaction.guild.get_member(ticket_data["applicant_id"])
+                embed = build_review_embed(
+                    embed_ticket, interaction.guild, applicant_member, status_override=status_override
+                )
+                starter_msg = getattr(thread, "starter_message", None)
+                if starter_msg and starter_msg.author.id == self.bot.user.id and hasattr(starter_msg, "edit"):
+                    res = starter_msg.edit(embed=embed, view=discord.ui.View())
+                    if inspect.isawaitable(res):
+                        await res
+        except Exception as exc:
+            logger.debug("Failed updating starter message embed: %s", exc)
+
+        await asyncio.sleep(1)
+        if hasattr(guest_svc, "safe_close_and_archive_thread"):
+            res = guest_svc.safe_close_and_archive_thread(thread, reason=archive_reason)
+            if inspect.isawaitable(res):
+                await res
+        elif hasattr(thread, "edit"):
+            try:
+                res = thread.edit(locked=True, archived=True, reason=archive_reason)
+                if inspect.isawaitable(res):
+                    await res
+            except Exception as exc:
+                logger.warning("Failed locking/archiving thread: %s", exc)
 
     # ==========================================
     # 🛡️ 13. Mass Action Approvals & Circuit Breaker Commands
@@ -887,14 +777,12 @@ class AdminUserCommands:
 
         clean_id = action_id.strip().upper()
         if action == "approve":
-            success, msg = await self.service.execute_approved_mass_revocation(
+            _, msg = await self.service.execute_approved_mass_revocation(
                 interaction.guild, clean_id, admin=interaction.user
             )
             await interaction.followup.send(msg, ephemeral=True)
         elif action == "reject":
-            success, msg = await self.service.reject_mass_revocation(
-                interaction.guild, clean_id, admin=interaction.user
-            )
+            _, msg = await self.service.reject_mass_revocation(interaction.guild, clean_id, admin=interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
 
         schedule_ttl_delete(interaction, delay=60.0)

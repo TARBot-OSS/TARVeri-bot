@@ -2,8 +2,6 @@
 
 import sqlite3
 
-import pytest
-
 from tarveri.database import Database
 
 # The oldest layout the migrations still have to upgrade: no status columns and none of the
@@ -57,22 +55,6 @@ def _index_names(path: str) -> set[str]:
         con.close()
 
 
-@pytest.mark.asyncio
-async def test_oldest_database_layout_upgrades(tmp_path):
-    """Indexes on columns that the oldest layout lacks must not run before those columns are added."""
-    path = str(tmp_path / "oldest.db")
-    seed = sqlite3.connect(path)
-    seed.executescript(OLDEST_SQL)
-    seed.close()
-
-    db = Database(path)
-    await db.connect()
-    await db.close()
-
-    assert "idx_referral_status" in _index_names(path)
-
-
-@pytest.mark.asyncio
 async def test_upgraded_database_matches_fresh_schema(tmp_path):
     fresh_path = str(tmp_path / "fresh.db")
     fresh = Database(fresh_path)
@@ -91,7 +73,6 @@ async def test_upgraded_database_matches_fresh_schema(tmp_path):
     assert _index_names(upgraded_path) == _index_names(fresh_path)
 
 
-@pytest.mark.asyncio
 async def test_legacy_rows_are_backfilled(tmp_path):
     path = str(tmp_path / "legacy.db")
     seed = sqlite3.connect(path)
@@ -114,7 +95,6 @@ async def test_legacy_rows_are_backfilled(tmp_path):
     ]
 
 
-@pytest.mark.asyncio
 async def test_connect_is_repeatable_after_close(tmp_path):
     path = str(tmp_path / "repeat.db")
     db = Database(path)

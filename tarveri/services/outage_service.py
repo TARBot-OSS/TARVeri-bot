@@ -60,7 +60,6 @@ class OutageService:
         self._last_progress_log_time: float = 0.0
         self._last_probe_success: bool = True
         self._last_probe_latency_ms: float | None = None
-        self._last_probe_time: float | None = None
         self._shutdown_triggered: bool = False
         self._shutdown_reason: str | None = None
 
@@ -102,7 +101,7 @@ class OutageService:
         t0 = time.monotonic()
         for host, port in self.probe_targets:
             try:
-                reader, writer = await asyncio.wait_for(
+                _, writer = await asyncio.wait_for(
                     asyncio.open_connection(host, port),
                     timeout=timeout,
                 )
@@ -114,7 +113,6 @@ class OutageService:
                 latency_ms = (time.monotonic() - t0) * 1000.0
                 self._last_probe_success = True
                 self._last_probe_latency_ms = latency_ms
-                self._last_probe_time = time.monotonic()
                 return True, latency_ms
             except (TimeoutError, OSError):
                 continue
@@ -124,7 +122,6 @@ class OutageService:
 
         self._last_probe_success = False
         self._last_probe_latency_ms = None
-        self._last_probe_time = time.monotonic()
         return False, None
 
     def on_disconnect(self) -> None:

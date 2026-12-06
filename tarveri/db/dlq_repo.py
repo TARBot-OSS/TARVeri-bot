@@ -5,15 +5,12 @@ Dead Letter Queue (DLQ) repository mixin.
 from __future__ import annotations
 
 import json
-import logging
 from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import Any
 
 from tarveri.config import get_configured_tz, now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class DeadLetterRepoMixin(BaseRepoMixin):
@@ -190,22 +187,6 @@ class DeadLetterRepoMixin(BaseRepoMixin):
             )
             return cursor.rowcount > 0
 
-    async def resolve_dead_letter(self, dlq_id: int, note: str | None = "Manually resolved") -> bool:
-        """Marks a dead letter as RESOLVED."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-        ts = now_formatted()
-        async with self.transaction() as conn:
-            cursor = await conn.execute(
-                """
-                UPDATE dead_letter_queue
-                SET status = 'RESOLVED', error_reason = COALESCE(?, error_reason), updated_at = ?
-                WHERE id = ?
-                """,
-                (note, ts, dlq_id),
-            )
-            return cursor.rowcount > 0
-
     async def mark_dead_letter_dead(self, dlq_id: int, error_reason: str = "Manually marked dead") -> bool:
         """Marks a dead letter as DEAD (will not be automatically retried)."""
         if not self._conn:
@@ -277,40 +258,3 @@ class DeadLetterRepoMixin(BaseRepoMixin):
             "status_counts": status_counts,
             "by_type": by_type,
         }
-
-    async def list_dead_letters(
-        self,
-        queue_type: str | None = None,
-        status: str | None = None,
-        limit: int = 50,
-    ) -> list[dict[str, Any]]:
-        """Lists recent dead letter records with optional filtering."""
-        if not self._conn:
-            raise RuntimeError("Database connection is not open.")
-
-        where_clauses: list[str] = []
-        params: list[Any] = []
-
-        if queue_type:
-            where_clauses.append("queue_type = ?")
-            params.append(queue_type)
-        if status:
-            where_clauses.append("status = ?")
-            params.append(status)
-
-        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-        params.append(limit)
-
-        cursor = await self._conn.execute(
-            f"""
-            SELECT id, queue_type, payload, error_reason, retry_count, max_retries,
-                   status, created_at, updated_at, next_retry_at, metadata
-            FROM dead_letter_queue
-            {where_sql}
-            ORDER BY id DESC
-            LIMIT ?
-            """,
-            params,
-        )
-        rows = await cursor.fetchall()
-        return [self._row_to_dead_letter(r) for r in rows]

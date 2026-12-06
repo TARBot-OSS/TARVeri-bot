@@ -1,23 +1,17 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
 
 from tarveri.cogs.guest_cog import (
     GuestCog,
     GuestReviewThreadView,
     build_review_embed,
 )
-from tarveri.database import Database
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
 
 
-@pytest.mark.asyncio
-async def test_guest_cog_referral_commands(tmp_path):
-    db_path = str(tmp_path / "cog_guest.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_guest_cog_referral_commands(db):
 
     bot = MagicMock()
     guest_service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -62,14 +56,8 @@ async def test_guest_cog_referral_commands(tmp_path):
     assert len(list_embed.fields) == 1
     assert "TAR-" in list_embed.fields[0].name
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_send_gateway_panel(tmp_path):
-    db_path = str(tmp_path / "gateway_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_send_gateway_panel(db):
 
     bot = MagicMock()
     guest_service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -98,14 +86,8 @@ async def test_send_gateway_panel(tmp_path):
     interaction.followup.send.assert_called_once()
     assert "Verification gateway panel posted" in interaction.followup.send.call_args[0][0]
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_review_thread_double_verification(tmp_path):
-    db_path = str(tmp_path / "double_verif_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_guest_review_thread_double_verification(db):
 
     bot = MagicMock()
     guest_service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -182,14 +164,8 @@ async def test_guest_review_thread_double_verification(tmp_path):
     assert ticket_after["closed_by_admin_id"] == admin_user.id
     assert ticket_after["close_reason"] == "Approved by admin"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_review_thread_permissions(tmp_path):
-    db_path = str(tmp_path / "review_perm_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_guest_review_thread_permissions(db):
 
     bot = MagicMock()
     guest_service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -235,8 +211,6 @@ async def test_guest_review_thread_permissions(tmp_path):
     await view.vouch_btn.callback(interaction)
     interaction.response.send_message.assert_called_once()
     assert "Only the referring student" in interaction.response.send_message.call_args[0][0]
-
-    await db.close()
 
 
 def test_build_review_embed_alphanumeric_sequence():
@@ -301,13 +275,8 @@ def test_build_review_embed_closed_status():
     assert "Inquiries resolved" in verdict_field.value
 
 
-@pytest.mark.asyncio
-async def test_guest_review_thread_close_button_flow(tmp_path):
+async def test_guest_review_thread_close_button_flow(db):
     from tarveri.cogs.guest_cog import CloseTicketModal
-
-    db_path = str(tmp_path / "close_btn_test.db")
-    db = Database(db_path)
-    await db.connect()
 
     bot = MagicMock()
     guest_service = GuestService(bot, db, admin_role_name="TARVeri Admin")
@@ -385,5 +354,3 @@ async def test_guest_review_thread_close_button_flow(tmp_path):
     assert ticket_after["status"] == "CLOSED"
     assert ticket_after["closed_by_admin_id"] == admin_user.id
     assert ticket_after["close_reason"] == "Duplicate ticket / Reconsidering later"
-
-    await db.close()

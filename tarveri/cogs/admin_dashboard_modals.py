@@ -51,10 +51,9 @@ class UnverifyModal(ui.Modal, title="❌ Unverify Student"):
         style=discord.TextStyle.paragraph,
     )
 
-    def __init__(self, cog: AdminCog, dashboard_view: AdminDashboardView) -> None:
+    def __init__(self, cog: AdminCog) -> None:
         super().__init__()
         self.cog = cog
-        self.dashboard_view = dashboard_view
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -105,10 +104,9 @@ class AlumniRevokeModal(ui.Modal, title="🎓 Revoke Alumni Status"):
         style=discord.TextStyle.paragraph,
     )
 
-    def __init__(self, cog: AdminCog, dashboard_view: AdminDashboardView) -> None:
+    def __init__(self, cog: AdminCog) -> None:
         super().__init__()
         self.cog = cog
-        self.dashboard_view = dashboard_view
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -157,9 +155,8 @@ class UserLookupModal(ui.Modal, title="🔍 Member & Verification Lookup"):
         max_length=64,
     )
 
-    def __init__(self, cog: AdminCog, dashboard_view: AdminDashboardView) -> None:
+    def __init__(self, dashboard_view: AdminDashboardView) -> None:
         super().__init__()
-        self.cog = cog
         self.dashboard_view = dashboard_view
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
@@ -302,10 +299,9 @@ class GuestRoleModal(ui.Modal, title="⚙️ Configure Guest Role Name"):
 
 
 class RuntimeSettingsModal(ui.Modal, title="🛡️ Join Protection & Audit Tuning"):
-    def __init__(self, cog: AdminCog, dashboard_view: AdminDashboardView) -> None:
+    def __init__(self, cog: AdminCog) -> None:
         super().__init__()
         self.cog = cog
-        self.dashboard_view = dashboard_view
         self.inputs: dict[str, ui.TextInput] = {}
         for setting in RUNTIME_SETTINGS:
             text_input = ui.TextInput(

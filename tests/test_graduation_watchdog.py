@@ -44,7 +44,6 @@ async def setup_env(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_watchdog_lifecycle(setup_env):
     _, _, _, watchdog = setup_env
     assert not watchdog._running
@@ -64,7 +63,6 @@ async def test_watchdog_lifecycle(setup_env):
     assert watchdog._task is None
 
 
-@pytest.mark.asyncio
 async def test_watchdog_check_expired_students_success(setup_env):
     bot, db, service, watchdog = setup_env
 
@@ -105,7 +103,6 @@ async def test_watchdog_check_expired_students_success(setup_env):
     assert details["last_lifecycle_prompt_at"] is not None
 
 
-@pytest.mark.asyncio
 async def test_watchdog_respects_7day_cooldown(setup_env):
     bot, db, service, watchdog = setup_env
 
@@ -141,7 +138,6 @@ async def test_watchdog_respects_7day_cooldown(setup_env):
     mock_user.send.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_watchdog_handles_dm_forbidden(setup_env):
     bot, db, service, watchdog = setup_env
 
@@ -173,7 +169,6 @@ async def test_watchdog_handles_dm_forbidden(setup_env):
     assert details["last_lifecycle_prompt_at"] is not None
 
 
-@pytest.mark.asyncio
 async def test_watchdog_handles_user_not_found(setup_env):
     bot, db, service, watchdog = setup_env
 

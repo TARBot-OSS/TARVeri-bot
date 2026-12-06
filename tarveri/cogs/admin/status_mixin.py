@@ -11,7 +11,6 @@ from discord import app_commands
 from tarveri.cogs.admin.groups import admin_group
 from tarveri.cogs.admin_dashboard import AdminDashboardView
 from tarveri.cogs.admin_dashboard_modals import HOSTER_ONLY_MSG
-from tarveri.cogs.random_tag_cog import RandomTagDashboardView
 from tarveri.config import (
     FACULTY_ROLES,
 )
@@ -69,51 +68,6 @@ class AdminStatusCommands:
         await interaction.response.defer(ephemeral=True)
         view = AdminDashboardView(cog=self, admin_user=interaction.user, initial_category="uptime")
         embed = await view.build_uptime_embed(interaction.guild)
-        await interaction.followup.send(embed=embed, view=view, ephemeral=True)
-
-    async def randomtag(self, interaction: discord.Interaction) -> None:
-        """Launches the Random Tagging configuration dashboard."""
-        if not self._check_admin(interaction):
-            await interaction.response.send_message(
-                "❌ You do not have permission to use this command.", ephemeral=True
-            )
-            schedule_ttl_delete(interaction, delay=60.0)
-            return
-
-        if not interaction.guild:
-            await interaction.response.send_message(
-                "❌ This command must be executed within a Discord server.", ephemeral=True
-            )
-            return
-
-        random_tag_service = getattr(self.bot, "random_tag_service", None)
-        if not random_tag_service:
-            await interaction.response.send_message(
-                "❌ Random Tagging Service is not currently active.", ephemeral=True
-            )
-            return
-
-        await interaction.response.defer(ephemeral=True)
-        config = await random_tag_service.get_config(interaction.guild.id)
-        status_emoji = "🟢 Enabled" if config["is_enabled"] else "🔴 Disabled"
-        words_preview = ", ".join(f"`{w}`" for w in config["words_list"][:8])
-
-        embed = discord.Embed(
-            title=f"🎲 Random Tagging Control Panel — {interaction.guild.name}",
-            color=discord.Color.blue() if config["is_enabled"] else discord.Color.greyple(),
-            description=(
-                f"**Status:** {status_emoji}\n"
-                f"**Target Channel:** Strictly `#general`\n"
-                f"**Daily Limit:** `{config['current_daily_runs']} / {config['max_daily_runs']}` tags sent today\n"
-                f"**Odds:** `1 in {config['chance_denominator']}` chance per tick\n"
-                f"**Interval Window:** `{config['min_interval_minutes']}` - `{config['max_interval_minutes']}` mins (highly randomized with jitter)\n"
-                f"**Rotation Mode:** `{config['word_rotation_mode'].replace('_', ' ').title()}`\n\n"
-                f"**Configured Words ({len(config['words_list'])}):**\n{words_preview}"
-            ),
-        )
-        embed.set_footer(text="Click the buttons below to toggle or customize settings.")
-
-        view = RandomTagDashboardView(random_tag_service, interaction.guild.id)
         await interaction.followup.send(embed=embed, view=view, ephemeral=True)
 
     # ==========================================
@@ -403,8 +357,12 @@ class AdminStatusCommands:
         action_val = action.value if hasattr(action, "value") else str(action)
 
         if action_val == "create":
-            backup_path = await self.db.create_backup()
-            max_b = getattr(self.bot, "settings", None) and self.bot.settings.max_backups or 10
+            settings = getattr(self.bot, "settings", None)
+            backup_dir = getattr(settings, "backup_dir", None)
+            backup_path = await self.db.create_backup(
+                backup_dir=backup_dir if isinstance(backup_dir, str) else "backups"
+            )
+            max_b = settings and settings.max_backups or 10
             await interaction.followup.send(
                 f"✅ **Database backup created successfully.**\n"
                 f"• Snapshot file: `{backup_path}`\n"
@@ -735,10 +693,6 @@ class AdminStatusCommands:
 
         await interaction.followup.send(embed=embed, ephemeral=True)
         schedule_ttl_delete(interaction, delay=60.0)
-
-    # Legacy alias
-    async def check_updates(self, interaction: discord.Interaction, stream: str | None = None) -> None:
-        await self.updates(interaction, stream=stream)
 
     # ==========================================
     # ⚡ 13. Sync Commands

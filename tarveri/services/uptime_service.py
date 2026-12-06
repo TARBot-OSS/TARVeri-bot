@@ -15,8 +15,6 @@ from tarveri.config import get_configured_tz, now_formatted
 from tarveri.utils import parse_db_timestamp
 
 if TYPE_CHECKING:
-    import discord
-
     from tarveri.database import Database
 
 logger = logging.getLogger("tarveri")
@@ -70,12 +68,10 @@ class UptimeService:
 
     def __init__(
         self,
-        bot: discord.Client,
         db: Database,
         heartbeat_interval_seconds: int = 15,
         min_downtime_record_seconds: float = 5.0,
     ):
-        self.bot = bot
         self.db = db
         self.heartbeat_interval_seconds = max(5, heartbeat_interval_seconds)
         self.min_downtime_record_seconds = max(1.0, min_downtime_record_seconds)
@@ -97,10 +93,6 @@ class UptimeService:
     @property
     def current_uptime_str(self) -> str:
         return format_duration_seconds(self.current_uptime_seconds)
-
-    def get_uptime_seconds(self) -> float:
-        """Alias helper for retrieving current uptime seconds."""
-        return self.current_uptime_seconds
 
     async def start(self) -> None:
         """

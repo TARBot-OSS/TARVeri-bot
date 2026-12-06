@@ -216,7 +216,6 @@ class AlumniEmailConfirmationView(discord.ui.View):
 def build_expiry_anomaly_embed(
     raw_input: str,
     parsed_iso: str,
-    student_id: str,
     anomaly_reason: str,
 ) -> discord.Embed:
     """Builds a helpful confirmation embed when an entered expiry date exceeds the anomaly threshold."""
@@ -265,18 +264,14 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
         service: VerificationService,
         db: Database,
         student_id: str,
-        raw_expiry_input: str,
         parsed_iso_date: str,
-        anomaly_reason: str,
         timeout: float = 180.0,
     ):
         super().__init__(timeout=timeout)
         self.service = service
         self.db = db
         self.student_id = student_id
-        self.raw_expiry_input = raw_expiry_input
         self.parsed_iso_date = parsed_iso_date
-        self.anomaly_reason = anomaly_reason
 
     @discord.ui.button(
         label="Confirm This Date",
@@ -292,17 +287,7 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
             self.student_id,
             raw_expiry_date=self.parsed_iso_date,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         header = f"✅ **Expiry Date Confirmed**: Recorded as `{format_card_expiry_display(self.parsed_iso_date)}` (`{self.parsed_iso_date}`).\n\n"
         final_msg = header + response_text
@@ -341,17 +326,7 @@ class ExpiryAnomalyConfirmView(discord.ui.View):
             self.student_id,
             raw_expiry_date=None,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         if lifecycle_view:
             await interaction.followup.send(response_text, view=lifecycle_view, ephemeral=True)
@@ -401,16 +376,13 @@ class ReEnterExpiryModal(discord.ui.Modal, title="✏️ Re-enter Card Expiry Da
             embed = build_expiry_anomaly_embed(
                 raw_input=raw_val,
                 parsed_iso=new_iso,
-                student_id=self.student_id,
                 anomaly_reason=anomaly_reason or "",
             )
             view = ExpiryAnomalyConfirmView(
                 service=self.service,
                 db=self.db,
                 student_id=self.student_id,
-                raw_expiry_input=raw_val,
                 parsed_iso_date=new_iso,
-                anomaly_reason=anomaly_reason or "",
             )
             await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             schedule_ttl_delete(interaction, delay=180.0)
@@ -421,17 +393,7 @@ class ReEnterExpiryModal(discord.ui.Modal, title="✏️ Re-enter Card Expiry Da
             self.student_id,
             raw_expiry_date=new_iso,
         )
-        lifecycle_view = None
-        if self.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        lifecycle_view = StudentLifecycleResolutionView(self.service, self.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        lifecycle_view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
         if lifecycle_view:
             await interaction.followup.send(response_text, view=lifecycle_view, ephemeral=True)
@@ -447,19 +409,15 @@ class ExtendExpiryAnomalyConfirmView(discord.ui.View):
         self,
         db: Database,
         service: VerificationService,
-        raw_expiry_input: str,
         parsed_iso_date: str,
         note: str,
-        anomaly_reason: str,
         timeout: float = 180.0,
     ):
         super().__init__(timeout=timeout)
         self.db = db
         self.service = service
-        self.raw_expiry_input = raw_expiry_input
         self.parsed_iso_date = parsed_iso_date
         self.note = note
-        self.anomaly_reason = anomaly_reason
 
     @discord.ui.button(
         label="Confirm This Date",
@@ -552,16 +510,13 @@ class FurtherStudyTransitionModal(discord.ui.Modal, title="TARUMT Level Progress
                 embed = build_expiry_anomaly_embed(
                     raw_input=raw_expiry,
                     parsed_iso=iso_expiry,
-                    student_id=student_id_val,
                     anomaly_reason=anomaly_reason or "",
                 )
                 view = ExpiryAnomalyConfirmView(
                     service=self.service,
                     db=self.service.db,
                     student_id=student_id_val,
-                    raw_expiry_input=raw_expiry,
                     parsed_iso_date=iso_expiry,
-                    anomaly_reason=anomaly_reason or "",
                 )
                 await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                 schedule_ttl_delete(interaction, delay=180.0)
@@ -621,16 +576,13 @@ class ExtendExpiryModal(discord.ui.Modal, title="Extend Student Card Validity"):
             embed = build_expiry_anomaly_embed(
                 raw_input=raw_val,
                 parsed_iso=iso_date,
-                student_id="",
                 anomaly_reason=anomaly_reason or "",
             )
             view = ExtendExpiryAnomalyConfirmView(
                 db=self.db,
                 service=self.service,
-                raw_expiry_input=raw_val,
                 parsed_iso_date=iso_date,
                 note=self.note.value.strip() if self.note.value else "",
-                anomaly_reason=anomaly_reason or "",
             )
             await interaction.followup.send(embed=embed, view=view, ephemeral=True)
             schedule_ttl_delete(interaction, delay=180.0)
@@ -677,10 +629,9 @@ class StudentDropoutConfirmModal(discord.ui.Modal, title="⚠️ Confirm Studies
         style=discord.TextStyle.paragraph,
     )
 
-    def __init__(self, service: VerificationService, db: Database):
+    def __init__(self, service: VerificationService):
         super().__init__()
         self.service = service
-        self.db = db
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
@@ -716,6 +667,21 @@ class StudentDropoutConfirmModal(discord.ui.Modal, title="⚠️ Confirm Studies
             ephemeral=True,
         )
         schedule_ttl_delete(interaction, delay=60.0)
+
+
+async def _maybe_lifecycle_view(service: Any, db: Any, user_id: Any) -> StudentLifecycleResolutionView | None:
+    """Returns the lifecycle resolution view when a non-alumni student's recorded card has already expired."""
+    if not db or not isinstance(user_id, int):
+        return None
+    try:
+        details = await db.get_verification_details(user_id)
+        if details and details.get("is_alumni") == 0:
+            card_exp = details.get("card_expiry_date")
+            if card_exp and card_exp < datetime.now(get_configured_tz()).strftime("%Y-%m-%d"):
+                return StudentLifecycleResolutionView(service, db)
+    except Exception as e:
+        logger.debug("Could not determine student lifecycle state: %s", e)
+    return None
 
 
 class StudentLifecycleResolutionView(discord.ui.View):
@@ -769,10 +735,12 @@ class StudentLifecycleResolutionView(discord.ui.View):
         row=1,
     )
     async def on_dropout(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service, self.db))
+        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service))
 
 
 class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verification"):
+    _result_ttl = True  # auto-delete the final result message
+
     student_id = discord.ui.TextInput(
         label="Student ID",
         placeholder="e.g. 24WMD09867",
@@ -840,16 +808,13 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
                 embed = build_expiry_anomaly_embed(
                     raw_input=raw_expiry,
                     parsed_iso=iso_expiry,
-                    student_id=student_id_val,
                     anomaly_reason=anomaly_reason or "",
                 )
                 view = ExpiryAnomalyConfirmView(
                     service=self.service,
-                    db=self.service.db,
+                    db=getattr(self.service, "db", None),
                     student_id=student_id_val,
-                    raw_expiry_input=raw_expiry,
                     parsed_iso_date=iso_expiry,
-                    anomaly_reason=anomaly_reason or "",
                 )
                 await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                 schedule_ttl_delete(interaction, delay=180.0)
@@ -895,23 +860,14 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
             student_id_val,
             **kwargs,
         )
-        view = None
-        if hasattr(self.service, "db") and self.service.db and isinstance(interaction.user.id, int):
-            try:
-                details = await self.service.db.get_verification_details(interaction.user.id)
-                if details and details.get("is_alumni") == 0:
-                    card_exp = details.get("card_expiry_date")
-                    today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                    if card_exp and card_exp < today_iso:
-                        view = StudentLifecycleResolutionView(self.service, self.service.db)
-            except Exception as e:
-                logger.debug("Could not determine student lifecycle state: %s", e)
+        view = await _maybe_lifecycle_view(self.service, getattr(self.service, "db", None), interaction.user.id)
 
         if view:
             await interaction.followup.send(response_text, view=view, ephemeral=True)
         else:
             await interaction.followup.send(response_text, ephemeral=True)
-        schedule_ttl_delete(interaction, delay=120.0 if view else 60.0)
+        if self._result_ttl:
+            schedule_ttl_delete(interaction, delay=120.0 if view else 60.0)
 
 
 class StudentOtpModal(discord.ui.Modal, title="🔢 Enter Verification Code"):

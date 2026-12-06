@@ -23,8 +23,6 @@ from tarbot_console import ConsoleAwareStreamHandler
 
 load_dotenv()
 
-logger = logging.getLogger("tarveri")
-
 # Faculty code mapping (index 3 of student ID) -> Role Name
 FACULTY_ROLES: Final[dict[str, str]] = {
     "B": "FAFB",
@@ -428,8 +426,6 @@ class Settings:
     admin_role_name: str = "TARVeri Admin"
     logs_dir: str = "logs"
     log_file: str = "tarveri.log"
-    log_max_bytes: int = 2_000_000
-    log_backup_count: int = 5
     log_archive_days: int = 10
     enable_log_rotator: bool = True
     rate_limit_max_attempts: int = 5
@@ -484,18 +480,6 @@ class Settings:
     dlq_max_retries: int = 5
     dlq_purge_days: int = 30
     enable_console: bool = True
-
-    @property
-    def restrict_smtp_usage(self) -> bool:
-        return self.email_restrict_smtp_usage
-
-    @property
-    def database_path(self) -> str:
-        return self.db_path
-
-    @property
-    def rate_limit_requests(self) -> int:
-        return self.rate_limit_max_attempts
 
     @classmethod
     def from_env(cls, validate: bool = True) -> Settings:
@@ -770,12 +754,7 @@ class DailyRotatingFileHandler(logging.Handler):
         self.encoding = encoding
         self.current_date_str: str | None = None
         self._stream: Any = None
-        self._current_file_path: str | None = None
         os.makedirs(self.logs_dir, exist_ok=True)
-
-    @property
-    def current_file_path(self) -> str | None:
-        return self._current_file_path
 
     def _get_date_str(self, record: logging.LogRecord) -> str:
         dt = datetime.fromtimestamp(record.created, tz=self.tz)
@@ -792,7 +771,6 @@ class DailyRotatingFileHandler(logging.Handler):
         file_path = os.path.join(self.logs_dir, f"{self.prefix}-{date_str}.log")
         os.makedirs(self.logs_dir, exist_ok=True)
         self._stream = open(file_path, "a", encoding=self.encoding)
-        self._current_file_path = file_path
         self.current_date_str = date_str
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -834,8 +812,6 @@ class DailyRotatingFileHandler(logging.Handler):
 
 def setup_logger(
     log_file: str = "tarveri.log",
-    max_bytes: int = 2_000_000,
-    backup_count: int = 5,
     tz_name: str | None = None,
     logs_dir: str = "logs",
 ) -> logging.Logger:
@@ -986,8 +962,6 @@ class StudentIdInfo:
     level_code: str | None = None
     level_role: str | None = None
     programme_code: str | None = None  # 3-letter branch/faculty/level prefix (e.g. 'WMR' for '24WMR12331')
-    intake_year: str | None = None  # 2-digit intake year (e.g. '24')
-    sequence: str | None = None  # 5-digit sequence (e.g. '12331')
 
 
 def parse_student_id(raw_id: str) -> StudentIdInfo:
@@ -1011,44 +985,20 @@ def parse_student_id(raw_id: str) -> StudentIdInfo:
             faculty_role=None,
         )
 
-    intake_year = normalized[:2] if len(normalized) >= 2 else None
-    campus_code = normalized[2] if len(normalized) > 2 else None
-    faculty_code = normalized[3] if len(normalized) > 3 else None
-    level_code = normalized[4] if len(normalized) > 4 else None
-    programme_code = normalized[2:5] if len(normalized) >= 5 else None
-    sequence = normalized[5:] if len(normalized) > 5 else None
-
-    campus_role = CAMPUS_ROLES.get(campus_code) if campus_code else None
-    faculty_role = FACULTY_ROLES.get(faculty_code) if faculty_code else None
-    level_role = STUDY_LEVEL_ROLES.get(level_code) if level_code else None
-
-    if not faculty_role:
-        return StudentIdInfo(
-            is_valid=False,
-            student_id=normalized,
-            faculty_code=faculty_code,
-            faculty_role=None,
-            campus_code=campus_code,
-            campus_role=campus_role,
-            level_code=level_code,
-            level_role=level_role,
-            programme_code=programme_code,
-            intake_year=intake_year,
-            sequence=sequence,
-        )
+    # STUDENT_ID_PATTERN guarantees exactly 10 characters
+    campus_code, faculty_code, level_code = normalized[2], normalized[3], normalized[4]
+    faculty_role = FACULTY_ROLES.get(faculty_code)
 
     return StudentIdInfo(
-        is_valid=True,
+        is_valid=faculty_role is not None,
         student_id=normalized,
         faculty_code=faculty_code,
         faculty_role=faculty_role,
         campus_code=campus_code,
-        campus_role=campus_role,
+        campus_role=CAMPUS_ROLES.get(campus_code),
         level_code=level_code,
-        level_role=level_role,
-        programme_code=programme_code,
-        intake_year=intake_year,
-        sequence=sequence,
+        level_role=STUDY_LEVEL_ROLES.get(level_code),
+        programme_code=normalized[2:5],
     )
 
 
@@ -1089,15 +1039,6 @@ def is_smtp_bounce_error(error_message: str | Exception) -> tuple[bool, str | No
         if re.search(pat, err_str, re.IGNORECASE):
             return True, code, reason
     return False, None, err_str
-
-
-def validate_student_id(raw_id: str) -> tuple[bool, str, str | None, str | None]:
-    """
-    Validates and parses a student ID.
-    Returns (is_valid, normalized_id, faculty_code, faculty_role_name) for 100% backwards compatibility.
-    """
-    info = parse_student_id(raw_id)
-    return info.is_valid, info.student_id, info.faculty_code, info.faculty_role
 
 
 def parse_card_expiry_date(raw_date: str | None) -> str | None:

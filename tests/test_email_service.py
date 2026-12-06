@@ -59,7 +59,6 @@ def test_email_crypto_helpers():
     assert is_valid_student_email("invalid-email") is False
 
 
-@pytest.mark.asyncio
 async def test_email_service_otp_lifecycle():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -105,7 +104,6 @@ async def test_email_service_otp_lifecycle():
     assert reuse_res["success"] is False
 
 
-@pytest.mark.asyncio
 async def test_otp_send_cap_per_user_and_per_email():
     settings = Settings(
         bot_token="fake_token",
@@ -141,7 +139,6 @@ def test_otp_email_escapes_server_name():
     assert "&lt;a href=" in rendered
 
 
-@pytest.mark.asyncio
 async def test_bounce_info_is_isolated_per_task():
     import asyncio
 
@@ -155,7 +152,6 @@ async def test_bounce_info_is_isolated_per_task():
     assert await asyncio.gather(send("bounce-A"), send("bounce-B")) == ["bounce-A", "bounce-B"]
 
 
-@pytest.mark.asyncio
 async def test_email_service_otp_max_attempts():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -186,11 +182,7 @@ async def test_email_service_otp_max_attempts():
     assert "No pending verification code" in res3["error"]
 
 
-@pytest.mark.asyncio
-async def test_database_email_storage_and_duplicate_detection(tmp_path):
-    db_path = str(tmp_path / "email_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_database_email_storage_and_duplicate_detection(db):
 
     key = Fernet.generate_key().decode()
     secret = "secret-pepper"
@@ -220,14 +212,8 @@ async def test_database_email_storage_and_duplicate_detection(tmp_path):
     assert match is not None
     assert match[0] == 1001
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_verification_service_with_email_duplicate_guard(tmp_path):
-    db_path = str(tmp_path / "veri_email.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_verification_service_with_email_duplicate_guard(db):
 
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -288,14 +274,8 @@ async def test_verification_service_with_email_duplicate_guard(tmp_path):
     )
     assert "already been used" in res2
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_student_otp_modal_submission(tmp_path):
-    db_path = str(tmp_path / "modal_email.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_student_otp_modal_submission(db):
 
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -361,10 +341,7 @@ async def test_student_otp_modal_submission(tmp_path):
     assert details is not None
     assert decrypt_email(details["student_email_encrypted"], key) == "24wmd08888@student.tarc.edu.my"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_email_service_smtp_fallback_on_primary_failure():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -395,7 +372,6 @@ async def test_email_service_smtp_fallback_on_primary_failure():
         from_email,
         from_name,
         use_tls,
-        relay_label="SMTP",
     ):
         if host == "mail.smtp2go.com":
             # Simulate SMTP2GO limit / quota exhausted error
@@ -420,7 +396,6 @@ async def test_email_service_smtp_fallback_on_primary_failure():
         assert mock_send.call_args_list[1].kwargs["host"] == "mail.direct-domain.com"
 
 
-@pytest.mark.asyncio
 async def test_email_service_circuit_breaker_trips_to_instant_fallback():
     """Verifies circuit breaker trips after fail_max errors and immediately bypasses primary relay."""
     key = Fernet.generate_key().decode()
@@ -448,7 +423,6 @@ async def test_email_service_circuit_breaker_trips_to_instant_fallback():
         from_email,
         from_name,
         use_tls,
-        relay_label="SMTP",
     ):
         if host == "mail.smtp2go.com":
             return False, "500 Server Error"
@@ -476,7 +450,6 @@ async def test_email_service_circuit_breaker_trips_to_instant_fallback():
         assert mock_send.call_args_list[0].kwargs["host"] == "mail.direct-domain.com"
 
 
-@pytest.mark.asyncio
 async def test_email_service_smtp_both_fail():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -499,7 +472,6 @@ async def test_email_service_smtp_both_fail():
         assert success is False
 
 
-@pytest.mark.asyncio
 async def test_email_service_primary_fails_without_fallback():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -522,7 +494,6 @@ async def test_email_service_primary_fails_without_fallback():
         assert success is False
 
 
-@pytest.mark.asyncio
 async def test_verification_modal_guild_opt_in_and_opt_out(tmp_path):
     # Current-year intake: a fixed 2024 Diploma ID now counts as graduated and takes the alumni path.
     STUDENT_ID = f"{datetime.now().year % 100:02d}WMD05555"
@@ -625,7 +596,6 @@ async def test_verification_modal_guild_opt_in_and_opt_out(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_otp_slash_command_flow(tmp_path):
     from tarveri.cogs.verification_cog import VerificationCog
 
@@ -689,7 +659,6 @@ async def test_otp_slash_command_flow(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_email_service_edge_cases():
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -742,11 +711,7 @@ async def test_email_service_edge_cases():
     assert user_id not in svc._pending_otps
 
 
-@pytest.mark.asyncio
-async def test_validate_preflight_for_otp(tmp_path):
-    db_path = str(tmp_path / "preflight_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_validate_preflight_for_otp(db):
 
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -852,14 +817,8 @@ async def test_validate_preflight_for_otp(tmp_path):
     assert ok is False
     assert "too many verification attempts" in err
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_alumni_email_confirmation_flow(tmp_path):
-    db_path = str(tmp_path / "alumni_confirm_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_alumni_email_confirmation_flow(db):
 
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -951,10 +910,8 @@ async def test_alumni_email_confirmation_flow(tmp_path):
     assert not details.get("student_email_hash")
     assert not details.get("student_email_encrypted")
     assert len(email_svc.sent_emails) == 0
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_email_bounce_detection(tmp_path):
     key = Fernet.generate_key().decode()
     settings = Settings(
@@ -1004,7 +961,6 @@ async def test_email_bounce_detection(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_failed_send_keeps_concurrent_newer_otp():
     settings = Settings(bot_token="t", id_hash_secret="s", enable_email_verification=True)
     svc = EmailService(settings, mock_smtp=True)
@@ -1021,7 +977,6 @@ async def test_failed_send_keeps_concurrent_newer_otp():
     assert svc._pending_otps[1] is newer
 
 
-@pytest.mark.asyncio
 async def test_bounce_handler_survives_encryption_failure():
     settings = Settings(bot_token="t", id_hash_secret="s", enable_email_verification=True)
     db = MagicMock()
@@ -1080,7 +1035,6 @@ def _deferred_interaction(user, guild):
     return interaction
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("attested", [False, True])
 async def test_perform_verification_tier2_requires_email_attestation(tmp_path, attested):
     """An email that skipped OTP (opt-out servers, alumni gate) must not grant Tier-2 or be persisted."""
@@ -1107,7 +1061,6 @@ async def test_perform_verification_tier2_requires_email_attestation(tmp_path, a
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_unattested_email_cannot_squat_existing_hash(tmp_path):
     """Skipping OTP must not let a second account claim an email hash that another account later attests."""
     db = Database(str(tmp_path / "tier2_squat.db"))
@@ -1130,7 +1083,6 @@ async def test_unattested_email_cannot_squat_existing_hash(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("target", ["USER", "STUDENT_ID", "EMAIL", "EMAIL_PLUS_ALIAS"])
 async def test_preflight_blocks_blacklisted_targets_before_smtp(tmp_path, target):
     db = Database(str(tmp_path / "preflight_blacklist.db"))
@@ -1166,7 +1118,6 @@ async def test_preflight_blocks_blacklisted_targets_before_smtp(tmp_path, target
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_gateway_modal_runs_preflight_blacklist_before_otp(tmp_path):
     from tarveri.views.guest_views import StudentVerificationModal
 
@@ -1192,7 +1143,6 @@ async def test_gateway_modal_runs_preflight_blacklist_before_otp(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_gateway_modal_shows_alumni_gate_instead_of_otp(tmp_path):
     from tarveri.views.guest_views import StudentVerificationModal
 
@@ -1232,7 +1182,6 @@ def _bounce_settings(fallback_host="mail.direct-domain.com"):
     )
 
 
-@pytest.mark.asyncio
 async def test_hard_bounce_skips_breaker_fallback_and_dlq(tmp_path):
     db = Database(str(tmp_path / "hard_bounce.db"))
     await db.connect()
@@ -1264,7 +1213,6 @@ async def test_hard_bounce_skips_breaker_fallback_and_dlq(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_transient_primary_failure_still_trips_breaker_and_fails_over():
     svc = EmailService(_bounce_settings(), mock_smtp=False)
 
@@ -1282,7 +1230,6 @@ async def test_transient_primary_failure_still_trips_breaker_and_fails_over():
     assert svc._primary_breaker.fail_count == 1
 
 
-@pytest.mark.asyncio
 async def test_alumni_verify_button_does_not_claim_success_when_email_mandated(tmp_path):
     db = Database(str(tmp_path / "alumni_mandated.db"))
     await db.connect()

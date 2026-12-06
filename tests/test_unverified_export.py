@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
 
 from tarveri.cogs.admin_dashboard_actions import DashboardActionsMixin
 from tarveri.database import Database
@@ -75,7 +74,6 @@ def test_package_zips_when_over_limit_and_gives_up_when_still_too_big():
     assert package_export(data, "x", limit=10) is None
 
 
-@pytest.mark.asyncio
 async def test_get_verified_user_ids(tmp_path):
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
@@ -86,7 +84,6 @@ async def test_get_verified_user_ids(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_dashboard_export_sends_embed_with_csv_and_logs():
     db = MagicMock()
     db.get_verified_user_ids = AsyncMock(return_value={1})
@@ -113,7 +110,6 @@ async def test_dashboard_export_sends_embed_with_csv_and_logs():
     assert db.log.call_args.args[1] == "ADMIN_UNVERIFIED_EXPORT"
 
 
-@pytest.mark.asyncio
 async def test_dashboard_export_preview_field_fits_discord_limit():
     db = MagicMock()
     db.get_verified_user_ids = AsyncMock(return_value=set())

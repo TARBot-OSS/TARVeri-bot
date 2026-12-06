@@ -1,20 +1,10 @@
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 from tarveri.cogs.verification_cog import MAX_CONCURRENT_JOIN_HANDLERS, VerificationCog
 from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.verification_service import VerificationService
-
-
-@pytest.fixture
-async def db(tmp_path):
-    database = Database(str(tmp_path / "join_load.db"))
-    await database.connect()
-    yield database
-    await database.close()
 
 
 async def test_join_handlers_never_exceed_concurrency_cap(db):

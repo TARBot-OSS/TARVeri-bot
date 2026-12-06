@@ -127,12 +127,7 @@ class ReconciliationMixin(BaseVerificationMixin):
                 key = id(r)
             cached = student_role_cache.get(key)
             if cached is None:
-                cached = (
-                    any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                    or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                    or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-                    or self._match_alumni_role_in_list([r]) is not None
-                )
+                cached = self._is_student_role(r)
                 student_role_cache[key] = cached
             return cached
 
@@ -248,7 +243,7 @@ class ReconciliationMixin(BaseVerificationMixin):
             # DB value is authoritative; only backfill an empty column
             if has_campus_role and existing_campus_code and not c_code:
                 try:
-                    await self.db.update_verification_details(discord_user_id, campus_code=existing_campus_code)
+                    await self.db.update_verification_profile(discord_user_id, campus_code=existing_campus_code)
                     c_code = existing_campus_code
                 except Exception as exc:
                     logger.warning("Failed updating campus code in reconciliation: %s", exc, exc_info=True)
@@ -284,7 +279,7 @@ class ReconciliationMixin(BaseVerificationMixin):
 
             if has_level_role and existing_level_code and not l_code:
                 try:
-                    await self.db.update_verification_details(discord_user_id, level_code=existing_level_code)
+                    await self.db.update_verification_profile(discord_user_id, level_code=existing_level_code)
                     l_code = existing_level_code
                 except Exception as exc:
                     logger.warning("Failed updating study level code in reconciliation: %s", exc, exc_info=True)

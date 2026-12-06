@@ -36,10 +36,7 @@ def mock_service():
     return service
 
 
-@pytest.mark.asyncio
-async def test_console_service_help_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_help_command(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -53,13 +50,9 @@ async def test_console_service_help_command(mock_bot, mock_service, tmp_path):
     assert "status" in output
     assert "verify" in output
     assert "unverify" in output
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_console_service_status_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_status_command(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -77,13 +70,9 @@ async def test_console_service_status_command(mock_bot, mock_service, tmp_path):
     assert "Bot User: TARVeri#0001" in output
     assert "WebSocket Ping: 42.0 ms" in output
     assert "Continuous Uptime: 1h 23m 45s" in output
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_console_service_stats_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_stats_command(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     await db.record_verification(
@@ -105,13 +94,9 @@ async def test_console_service_stats_command(mock_bot, mock_service, tmp_path):
     assert "Total Verified Records: 1" in output
     assert "Active Students:        1" in output
     assert "FOCS" in output
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_console_service_verify_and_lookup_commands(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_verify_and_lookup_commands(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     # Record a test verification directly
@@ -148,14 +133,9 @@ async def test_console_service_verify_and_lookup_commands(mock_bot, mock_service
     output = captured_out.getvalue()
     assert "unverified cleanly" in output
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_backup_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
-    settings = Settings(bot_token="test", id_hash_secret="secret123")
+async def test_console_service_backup_command(mock_bot, mock_service, tmp_path, db):
+    settings = Settings(bot_token="test", id_hash_secret="secret123", backup_dir=str(tmp_path / "backups"))
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
     console.is_authenticated = True
@@ -167,25 +147,17 @@ async def test_console_service_backup_command(mock_bot, mock_service, tmp_path):
 
     output = captured_out.getvalue()
     assert "Database backup saved to" in output
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_console_service_stop_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_stop_command(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
     await console.handle_command("stop")
     assert mock_bot.close.called
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_console_service_clear_command(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_clear_command(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -195,8 +167,6 @@ async def test_console_service_clear_command(mock_bot, mock_service, tmp_path):
     with patch("sys.stdout", mock_stdout):
         await console.handle_command("clear")
         mock_stdout.write.assert_called_with("\033[2J\033[H")
-
-    await db.close()
 
 
 def _completions(console, text: str) -> list[str]:
@@ -226,7 +196,7 @@ def test_console_completer_keeps_core_subcommand_options(mock_bot, mock_service)
     assert _completions(console, "clear ") == ["output", "logs", "all"]
 
 
-def test_console_service_escable_help(mock_bot, mock_service, tmp_path):
+def test_console_service_escable_help(mock_bot, mock_service):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
     console = ConsoleService(mock_bot, MagicMock(), mock_service, settings)
 
@@ -237,10 +207,7 @@ def test_console_service_escable_help(mock_bot, mock_service, tmp_path):
     assert "TARVeri Console Commands" in captured.getvalue()
 
 
-@pytest.mark.asyncio
-async def test_console_service_locked_gate(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_locked_gate(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -251,13 +218,8 @@ async def test_console_service_locked_gate(mock_bot, mock_service, tmp_path):
         await console.handle_command("status")
     assert "[AUTH REQUIRED]" in captured.getvalue()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_setup_admin_and_login_flow(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_setup_admin_and_login_flow(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -334,13 +296,8 @@ async def test_console_service_setup_admin_and_login_flow(mock_bot, mock_service
             await console.handle_command("login rootadmin wrongpass4")
         assert "[SECURITY LOCKOUT]" in captured.getvalue()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_user_management(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_user_management(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -389,13 +346,8 @@ async def test_console_service_user_management(mock_bot, mock_service, tmp_path)
     assert "At least one console administrator must remain" in captured.getvalue()
     assert await db.is_console_admin("admin")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_view_and_minimize_layout(mock_bot, mock_service, tmp_path):
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
+async def test_console_service_view_and_minimize_layout(mock_bot, mock_service, db):
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -448,16 +400,10 @@ async def test_console_service_view_and_minimize_layout(mock_bot, mock_service, 
         await console.handle_command("help")
     assert not console._output_minimized
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_dispatch_security_alert_tarveri_log(mock_bot, mock_service, tmp_path):
+async def test_console_service_dispatch_security_alert_tarveri_log(mock_bot, mock_service, db):
     """Ensure console login security alerts route exclusively to #tarveri-log and never to public channels."""
-    import discord
 
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -515,16 +461,11 @@ async def test_console_service_dispatch_security_alert_tarveri_log(mock_bot, moc
     welcome_chan.send.assert_not_called()
     guild.system_channel.send.assert_not_called()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_console_service_session_timeout(mock_bot, mock_service, tmp_path):
+async def test_console_service_session_timeout(mock_bot, mock_service, db):
     """Ensure console session times out after 5 minutes of inactivity and auto-locks."""
     import time
 
-    db = Database(str(tmp_path / "test.db"))
-    await db.connect()
     settings = Settings(bot_token="test", id_hash_secret="secret123")
 
     console = ConsoleService(mock_bot, db, mock_service, settings)
@@ -562,10 +503,7 @@ async def test_console_service_session_timeout(mock_bot, mock_service, tmp_path)
         await console.handle_command("status")
     assert "[AUTH REQUIRED]" in captured.getvalue()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_console_unverify_guild_count_lookup_normalized_guilds_and_tuple_broadcast(
     mock_bot, mock_service, tmp_path
 ):

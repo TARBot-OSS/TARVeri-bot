@@ -4,13 +4,10 @@ Guest Verification and Referral Codes repository mixin.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from tarveri.config import now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 def normalize_referral_code(code: str) -> str:
@@ -501,7 +498,3 @@ class GuestRepoMixin(BaseRepoMixin):
             }
             for r in rows
         ]
-
-    # =========================================================================
-    # 🚫 Guild Blacklist Management
-    # =========================================================================

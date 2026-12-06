@@ -19,20 +19,13 @@ from tarveri.cogs.admin.users_mixin import AdminUserCommands
 from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.guest_service import GuestService
-from tarveri.services.log_service import LogRotationService
 from tarveri.services.update_checker import UpdateCheckerService
 from tarveri.services.uptime_service import UptimeService
 from tarveri.services.verification_service import VerificationService
 from tarveri.views.admin_views import MassRevocationApprovalView
+from tarveri.views.guest_views import is_admin_or_has_role
 
 logger = logging.getLogger("tarveri")
-
-
-def is_admin_or_has_role(interaction: discord.Interaction, admin_role_name: str) -> bool:
-    """Checks for Administrator permission, or a held admin role that also grants Administrator or Manage Server."""
-    from tarveri.views.guest_views import is_admin_or_has_role as _check
-
-    return _check(interaction, admin_role_name)
 
 
 class AdminCog(
@@ -58,7 +51,6 @@ class AdminCog(
         rate_limiter: RateLimiter,
         admin_role_name: str,
         update_checker: UpdateCheckerService | None = None,
-        log_rotator: LogRotationService | None = None,
         guest_service: GuestService | None = None,
         uptime_service: UptimeService | None = None,
         dead_letter_service: Any = None,
@@ -69,7 +61,6 @@ class AdminCog(
         self.rate_limiter = rate_limiter
         self.admin_role_name = admin_role_name
         self.update_checker = update_checker
-        self.log_rotator = log_rotator
         self.guest_service = guest_service
         self.uptime_service = uptime_service
         self.dead_letter_service = dead_letter_service
@@ -104,9 +95,25 @@ class AdminCog(
         except discord.HTTPException:
             return False
 
+    def _get_guest_service(self) -> GuestService:
+        """Prefers the bot-wide guest service (single RoleManager); builds one only when none is wired."""
+        return (
+            self.guest_service
+            or getattr(self.bot, "guest_service", None)
+            or GuestService(
+                bot=self.bot, db=self.db, rate_limiter=self.rate_limiter, admin_role_name=self.admin_role_name
+            )
+        )
+
+    async def _build_gateway_panel(self, guild: discord.Guild | None) -> tuple[discord.Embed, discord.ui.View]:
+        """Builds the verification gateway panel embed and its persistent view for a guild."""
+        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
+
+        email_required = await self.db.is_guild_email_verification_enabled(guild.id) if guild else False
+        embed = build_gateway_panel_embed(
+            guild_name=guild.name if guild else "the Server", require_email=email_required
+        )
+        return embed, VerificationGatewayView(self.service, self._get_guest_service())
+
 
 __all__ = ["AdminCog", "MassRevocationApprovalView", "is_admin_or_has_role"]
-
-
-async def setup(bot: commands.Bot) -> None:
-    pass

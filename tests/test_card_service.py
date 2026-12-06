@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
+from conftest import make_interaction
 from PIL import Image
 
 from tarveri.cogs.card_cog import CardCog
@@ -12,7 +13,6 @@ from tarveri.database import Database
 from tarveri.services.card_service import CardService
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_verified_student(tmp_path):
     db = Database(str(tmp_path / "card_test_student.db"))
     await db.connect()
@@ -55,7 +55,6 @@ async def test_card_data_generation_verified_student(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_branch_campus_and_level_from_roles(tmp_path):
     db = Database(str(tmp_path / "card_test_branch.db"))
     await db.connect()
@@ -94,7 +93,6 @@ async def test_card_data_generation_branch_campus_and_level_from_roles(tmp_path)
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_generation_approved_guest(tmp_path):
     db = Database(str(tmp_path / "card_test_guest.db"))
     await db.connect()
@@ -137,7 +135,6 @@ async def test_card_data_generation_approved_guest(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_data_badges_admin_booster_veteran_voucher(tmp_path):
     db = Database(str(tmp_path / "card_test_badges.db"))
     await db.connect()
@@ -178,7 +175,6 @@ async def test_card_data_badges_admin_booster_veteran_voucher(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
     db = Database(str(tmp_path / "card_test_render.db"))
     await db.connect()
@@ -206,7 +202,8 @@ async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
         av_bytes = av_buf.getvalue()
 
         # Render card
-        buf = await service.render_card(guild, member, avatar_bytes=av_bytes)
+        card_data = await service.get_user_card_data(guild, member)
+        buf = await service.render_card_from_data(card_data, avatar_bytes=av_bytes)
         assert isinstance(buf, io.BytesIO)
 
         # Verify output is a valid PNG with 920x530 resolution
@@ -217,7 +214,6 @@ async def test_render_card_image_dimensions_and_png_buffer(tmp_path):
         await db.close()
 
 
-@pytest.mark.asyncio
 async def test_card_cog_slash_and_context_menu(tmp_path):
     db = Database(str(tmp_path / "card_cog_test.db"))
     await db.connect()
@@ -243,11 +239,7 @@ async def test_card_cog_slash_and_context_menu(tmp_path):
         user.premium_since = None
         user.joined_at = None
 
-        interaction = MagicMock(spec=discord.Interaction)
-        interaction.guild = guild
-        interaction.user = user
-        interaction.response.defer = AsyncMock()
-        interaction.followup.send = AsyncMock()
+        interaction = make_interaction(guild, user)
 
         # 1. Test /card self (public by default)
         await cog.card.callback(cog, interaction, member=None, hidden=False)
@@ -286,7 +278,6 @@ def _card_role(role_id, name, *, admin=False):
     return r
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "captured_id, held_role, expect_staff",
     [

@@ -2,7 +2,6 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
 
 from tarveri.utils import (
     delete_after_delay,
@@ -13,7 +12,6 @@ from tarveri.utils import (
 )
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_interaction():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -22,7 +20,6 @@ async def test_delete_after_delay_interaction():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_message():
     message = MagicMock(spec=discord.Message)
     message.delete = AsyncMock()
@@ -31,7 +28,6 @@ async def test_delete_after_delay_message():
     message.delete.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_schedule_ttl_delete_task():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -42,7 +38,6 @@ async def test_schedule_ttl_delete_task():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_not_found_handled():
     # If the message is already deleted by user, it raises NotFound
     message = MagicMock(spec=discord.Message)
@@ -53,7 +48,6 @@ async def test_delete_after_delay_not_found_handled():
     message.delete.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_forbidden_handled():
     # Bot lacks manage_messages permission
     interaction = MagicMock(spec=discord.Interaction)
@@ -64,7 +58,6 @@ async def test_delete_after_delay_forbidden_handled():
     interaction.delete_original_response.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_delete_after_delay_cancellation_handled():
     interaction = MagicMock(spec=discord.Interaction)
     interaction.delete_original_response = AsyncMock()
@@ -156,52 +149,36 @@ def test_parse_ticket_seq():
     assert parse_ticket_seq("A10000") is None
 
 
-@pytest.mark.asyncio
 async def test_async_circuit_breaker_lifecycle():
-    from tarveri.utils import AsyncCircuitBreaker, CircuitBreakerError
+    from tarveri.utils import AsyncCircuitBreaker
 
     cb = AsyncCircuitBreaker(fail_max=3, reset_timeout=0.2, name="TestBreaker")
     assert cb.current_state == "closed"
     assert cb.fail_count == 0
 
-    async def successful_call():
-        return "success"
-
-    async def failing_call():
-        raise ValueError("simulated network failure")
-
     # 1. Success remains closed
-    res = await cb.call(successful_call)
-    assert res == "success"
+    await cb.record_success()
     assert cb.current_state == "closed"
 
-    # 2. 2 Failures: still closed, counter increments
-    with pytest.raises(ValueError):
-        await cb.call(failing_call)
-    assert cb.fail_count == 1
-    assert cb.current_state == "closed"
-
-    with pytest.raises(ValueError):
-        await cb.call(failing_call)
+    # 2. Failures below threshold: still closed, counter increments
+    await cb.record_failure()
+    await cb.record_failure()
     assert cb.fail_count == 2
     assert cb.current_state == "closed"
 
-    # 3. 3rd Failure: trips OPEN
-    with pytest.raises(ValueError):
-        await cb.call(failing_call)
+    # 3. 3rd failure trips OPEN
+    await cb.record_failure()
     assert cb.current_state == "open"
 
-    # 4. Immediate calls raise CircuitBreakerError without executing the function
-    with pytest.raises(CircuitBreakerError) as exc_info:
-        await cb.call(successful_call)
-    assert "is OPEN" in str(exc_info.value)
-
-    # 5. Wait for reset timeout -> transitions to half_open
+    # 4. After reset timeout -> half_open; a failed probe re-opens immediately
     await asyncio.sleep(0.25)
     assert cb.current_state == "half_open"
+    await cb.record_failure()
+    assert cb.current_state == "open"
 
-    # 6. Successful probe recovers circuit to closed
-    res2 = await cb.call(successful_call)
-    assert res2 == "success"
+    # 5. Successful probe recovers circuit to closed
+    await asyncio.sleep(0.25)
+    assert cb.current_state == "half_open"
+    await cb.record_success()
     assert cb.current_state == "closed"
     assert cb.fail_count == 0

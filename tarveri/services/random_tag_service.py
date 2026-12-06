@@ -60,7 +60,7 @@ class RandomTagService:
     def stop(self) -> None:
         """Stops all running background guild tasks."""
         self._is_running = False
-        for guild_id, task in list(self._guild_tasks.items()):
+        for task in list(self._guild_tasks.values()):
             if not task.done():
                 task.cancel()
         self._guild_tasks.clear()

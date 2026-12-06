@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -40,17 +39,9 @@ from tarveri.services.verification import (
     ReconciliationMixin,
     RoleManagementMixin,
 )
+from tarveri.services.verification.base import RoleSyncResult
 
 logger = logging.getLogger("tarveri")
-
-
-@dataclass(slots=True)
-class RoleSyncResult:
-    verified_in: list[tuple[int, str, str]] = field(default_factory=list)  # (guild_id, guild_name, role_name)
-    already_had_role_in: list[tuple[int, str, str]] = field(default_factory=list)  # (guild_id, guild_name, role_name)
-    missing_role_in: list[str] = field(default_factory=list)
-    failed_in: list[str] = field(default_factory=list)
-    requires_email_in: list[str] = field(default_factory=list)
 
 
 class VerificationService(
@@ -77,7 +68,6 @@ class VerificationService(
         self.role_manager = RoleManager(db)
         self._in_flight_users: set[int] = set()
         self._lock = asyncio.Lock()
-        self._role_locks: dict[int, asyncio.Lock] = {}
 
     def _get_guild_role_lock(self, guild_id: int) -> asyncio.Lock:
         return self.role_manager.get_guild_role_lock(guild_id)
@@ -514,7 +504,7 @@ class VerificationService(
                     existing_details and existing_details.get("card_expiry_date")
                 )
                 try:
-                    await self.db.update_verification_details(
+                    await self.db.update_verification_profile(
                         user.id,
                         campus_code=campus_code,
                         level_code=level_code,

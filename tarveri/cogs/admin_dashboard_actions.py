@@ -6,7 +6,6 @@ import inspect
 import io
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
 
 import discord
 
@@ -35,9 +34,6 @@ from tarveri.services.unverified_export import (
     package_export,
 )
 from tarveri.utils import schedule_ttl_delete
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger("tarveri")
 
@@ -169,7 +165,7 @@ class DashboardActionsMixin:
         await self.update_message(interaction, embed=embed)
 
     async def _on_user_lookup_clicked(self, interaction: discord.Interaction) -> None:
-        modal = UserLookupModal(self.cog, self)
+        modal = UserLookupModal(self)
         await interaction.response.send_modal(modal)
 
     async def _on_name_search_clicked(self, interaction: discord.Interaction) -> None:
@@ -248,18 +244,18 @@ class DashboardActionsMixin:
         )
 
     async def _on_unverify_clicked(self, interaction: discord.Interaction) -> None:
-        modal = UnverifyModal(self.cog, self)
+        modal = UnverifyModal(self.cog)
         await interaction.response.send_modal(modal)
 
     async def _on_alumni_revoke_clicked(self, interaction: discord.Interaction) -> None:
-        modal = AlumniRevokeModal(self.cog, self)
+        modal = AlumniRevokeModal(self.cog)
         await interaction.response.send_modal(modal)
 
     async def _on_runtime_settings_clicked(self, interaction: discord.Interaction) -> None:
         if not self.cog._check_hoster(interaction):
             await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
             return
-        await interaction.response.send_modal(RuntimeSettingsModal(self.cog, self))
+        await interaction.response.send_modal(RuntimeSettingsModal(self.cog))
 
     async def _on_set_guest_role_clicked(self, interaction: discord.Interaction) -> None:
         modal = GuestRoleModal(self.cog, self)
@@ -362,7 +358,10 @@ class DashboardActionsMixin:
             await interaction.response.send_message(HOSTER_ONLY_MSG, ephemeral=True)
             return
         await interaction.response.defer()
-        backup_path = await self.cog.db.create_backup()
+        backup_dir = getattr(getattr(self.cog.bot, "settings", None), "backup_dir", None)
+        backup_path = await self.cog.db.create_backup(
+            backup_dir=backup_dir if isinstance(backup_dir, str) else "backups"
+        )
         embed = await self.build_backup_embed(interaction.guild)
         embed.description = f"✅ **Database snapshot created successfully:** `{backup_path}`"
         await self.update_message(interaction, embed=embed)
@@ -440,25 +439,7 @@ class DashboardActionsMixin:
             await interaction.response.send_message("❌ Current channel is not a text channel.", ephemeral=True)
             return
 
-        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
-
-        guest_service = getattr(self.cog.bot, "guest_service", None)
-        if not guest_service:
-            from tarveri.services.guest_service import GuestService
-
-            guest_service = GuestService(
-                bot=self.cog.bot,
-                db=self.cog.db,
-                rate_limiter=self.cog.rate_limiter,
-                admin_role_name=self.cog.admin_role_name,
-            )
-
-        email_required = (
-            await self.cog.db.is_guild_email_verification_enabled(interaction.guild.id) if interaction.guild else False
-        )
-        guild_name = interaction.guild.name if interaction.guild else "the Server"
-        embed = build_gateway_panel_embed(guild_name=guild_name, require_email=email_required)
-        gateway_view = VerificationGatewayView(self.cog.service, guest_service)
+        embed, gateway_view = await self.cog._build_gateway_panel(interaction.guild)
         await target_ch.send(embed=embed, view=gateway_view)
 
         await interaction.response.send_message(

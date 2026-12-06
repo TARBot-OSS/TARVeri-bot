@@ -29,10 +29,7 @@ def mock_rate_limiter():
     return RateLimiter()
 
 
-@pytest.mark.asyncio
-async def test_is_help_channel_with_configured_id(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_test.db"))
-    await db.connect()
+async def test_is_help_channel_with_configured_id(mock_bot, mock_service, mock_rate_limiter, db):
     settings = Settings(
         bot_token="token",
         id_hash_secret="secret",
@@ -56,13 +53,8 @@ async def test_is_help_channel_with_configured_id(mock_bot, mock_service, mock_r
     ch_other.guild = guild
     assert await cog.is_help_channel(ch_other) is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_is_help_channel_per_guild_db_override(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_override_test.db"))
-    await db.connect()
+async def test_is_help_channel_per_guild_db_override(mock_bot, mock_service, mock_rate_limiter, db):
     guild_id = 777888
     # Save per-guild help channel 55555
     await db.set_guild_help_channel(guild_id, 55555)
@@ -83,13 +75,8 @@ async def test_is_help_channel_per_guild_db_override(mock_bot, mock_service, moc
     ch_other.guild = guild
     assert await cog.is_help_channel(ch_other) is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_is_help_channel_autodetect_keyword_and_permissions(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_test2.db"))
-    await db.connect()
+async def test_is_help_channel_autodetect_keyword_and_permissions(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     guild = MagicMock(spec=discord.Guild)
@@ -121,13 +108,8 @@ async def test_is_help_channel_autodetect_keyword_and_permissions(mock_bot, mock
 
     assert await cog.is_help_channel(ch_locked) is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_get_welcome_or_verify_channel_priority(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_test3.db"))
-    await db.connect()
+async def test_get_welcome_or_verify_channel_priority(mock_bot, mock_service, mock_rate_limiter, db):
     guild_id = 888999
     # Set per-guild welcome channel in DB
     await db.set_guild_welcome_channel(guild_id, 333)
@@ -169,10 +151,7 @@ async def test_get_welcome_or_verify_channel_priority(mock_bot, mock_service, mo
     found = await cog.get_welcome_or_verify_channel(guild)
     assert found == ch_global_welcome
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_is_unverified_member(mock_bot, mock_service, mock_rate_limiter, tmp_path):
     db = Database(str(tmp_path / "cog_test.db"))
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
@@ -190,10 +169,7 @@ async def test_is_unverified_member(mock_bot, mock_service, mock_rate_limiter, t
     assert cog.is_unverified_member(member_verified) is False
 
 
-@pytest.mark.asyncio
-async def test_on_message_help_channel_keyword_alert(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_msg_test.db"))
-    await db.connect()
+async def test_on_message_help_channel_keyword_alert(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     guild = MagicMock(spec=discord.Guild)
@@ -237,13 +213,8 @@ async def test_on_message_help_channel_keyword_alert(mock_bot, mock_service, moc
     await cog.on_message(message)
     message.reply.assert_not_called()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_on_message_ignores_verified_member(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_verified_test.db"))
-    await db.connect()
+async def test_on_message_ignores_verified_member(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     guild = MagicMock(spec=discord.Guild)
@@ -273,13 +244,8 @@ async def test_on_message_ignores_verified_member(mock_bot, mock_service, mock_r
     await cog.on_message(message)
     message.reply.assert_not_called()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_on_member_join_tags_unverified_member(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_join_test.db"))
-    await db.connect()
+async def test_on_member_join_tags_unverified_member(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     guild = MagicMock(spec=discord.Guild)
@@ -319,13 +285,8 @@ async def test_on_member_join_tags_unverified_member(mock_bot, mock_service, moc
     # DM should also be attempted
     new_member.send.assert_called_once()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_on_member_join_bot_welcome(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_join_bot_test.db"))
-    await db.connect()
+async def test_on_member_join_bot_welcome(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     guild = MagicMock(spec=discord.Guild)
@@ -369,13 +330,8 @@ async def test_on_member_join_bot_welcome(mock_bot, mock_service, mock_rate_limi
     # Bot should NOT be sent a DM
     bot_member.send.assert_not_called()
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_on_member_join_auto_sync_already_verified(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "cog_join_sync_test.db"))
-    await db.connect()
+async def test_on_member_join_auto_sync_already_verified(mock_bot, mock_service, mock_rate_limiter, db):
 
     # Pre-record verification
     user_id = 88888
@@ -411,10 +367,8 @@ async def test_on_member_join_auto_sync_already_verified(mock_bot, mock_service,
     welcome_channel.send.assert_not_called()
     # Member gets confirmation DM
     member.send.assert_called_once()
-    await db.close()
 
 
-@pytest.mark.asyncio
 async def test_on_member_join_auto_sync_with_branch_level_and_alumni(
     mock_bot, mock_service, mock_rate_limiter, tmp_path
 ):
@@ -462,10 +416,7 @@ async def test_on_member_join_auto_sync_with_branch_level_and_alumni(
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_verify_slash_resync_already_verified(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "verify_resync_test.db"))
-    await db.connect()
+async def test_verify_slash_resync_already_verified(mock_bot, mock_service, mock_rate_limiter, db):
 
     user_id = 77722
     await db.record_verification(user_id, "hash_resync", "M", campus_code="A", level_code="F")
@@ -511,13 +462,9 @@ async def test_verify_slash_resync_already_verified(mock_bot, mock_service, mock
         user_id, [guild], reason="TARVeri: Resync alumni role"
     )
     interaction.followup.send.assert_called_once()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_verify_slash_direct_argument(mock_bot, mock_service, mock_rate_limiter, tmp_path):
-    db = Database(str(tmp_path / "verify_slash.db"))
-    await db.connect()
+async def test_verify_slash_direct_argument(mock_bot, mock_service, mock_rate_limiter, db):
     cog = VerificationCog(mock_bot, db, mock_service, mock_rate_limiter)
 
     interaction = MagicMock(spec=discord.Interaction)
@@ -541,10 +488,7 @@ async def test_verify_slash_direct_argument(mock_bot, mock_service, mock_rate_li
     await cog.verify_slash.callback(cog, interaction, student_id="23WMD09867", expiry_date="10/26")
     mock_service.perform_verification.assert_called_once_with(interaction.user, "23WMD09867", raw_expiry_date="10/26")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_channel_self_healing_clears_deleted_help_and_welcome(
     mock_bot, mock_service, mock_rate_limiter, tmp_path
 ):
@@ -601,7 +545,6 @@ async def test_channel_self_healing_clears_deleted_help_and_welcome(
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_on_message_dm_verification(mock_bot, mock_service, mock_rate_limiter, tmp_path):
     db = Database(str(tmp_path / "dm_prefix_test.db"))
     await db.connect()

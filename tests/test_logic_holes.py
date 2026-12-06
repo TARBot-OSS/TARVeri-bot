@@ -5,13 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
+from conftest import make_role
 
 from tarveri.cogs.admin_cog import AdminCog
 from tarveri.cogs.admin_dashboard_modals import NOT_IN_GUILD_MSG
 from tarveri.cogs.guest_cog import GuestCog
 from tarveri.config import EXTENSION_TOO_FAR_MSG, extension_exceeds_cap, get_configured_tz, hash_student_id
-from tarveri.database import Database
 from tarveri.rate_limiter import RateLimiter
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
@@ -19,9 +18,7 @@ from tarveri.views.guest_views import VouchModal
 
 
 def _role(name: str, position: int) -> MagicMock:
-    role = MagicMock(spec=discord.Role)
-    role.name = name
-    role.position = position
+    role = make_role(name, position)
     return role
 
 
@@ -46,18 +43,9 @@ def _member(user_id: int, roles: list) -> MagicMock:
     return member
 
 
-@pytest.fixture
-async def db(tmp_path):
-    database = Database(str(tmp_path / "logic_holes.db"))
-    await database.connect()
-    yield database
-    await database.close()
-
-
 # --- Item 1: /dropout only grants Guest(Approved) where student roles were stripped ---
 
 
-@pytest.mark.asyncio
 async def test_dropout_grants_guest_only_where_student_roles_were_stripped(db):
     focs = _role("FOCS", 5)
     guest_a = _role("Guest(Approved)", 2)
@@ -89,7 +77,6 @@ async def test_dropout_grants_guest_only_where_student_roles_were_stripped(db):
 # --- Item 2: STUDENT_ID / EMAIL blacklists apply even when callers omit hashes ---
 
 
-@pytest.mark.asyncio
 async def test_assign_role_without_hashes_still_honours_student_id_blacklist(db):
     focs = _role("FOCS", 5)
     guild = _guild(10, "Main", [focs])
@@ -106,7 +93,6 @@ async def test_assign_role_without_hashes_still_honours_student_id_blacklist(db)
     assert not result.verified_in
 
 
-@pytest.mark.asyncio
 async def test_restore_roles_passes_identity_hashes(db):
     user_id = 6161
     await db.record_verification(user_id, "hash_restore", "M", campus_code="W", level_code="R")
@@ -141,7 +127,6 @@ async def test_restore_roles_passes_identity_hashes(db):
 # --- Item 3: email-required (not enforced) guilds never grant fresh roles to Tier-1 ---
 
 
-@pytest.mark.asyncio
 async def test_tier1_without_student_role_not_granted_in_email_required_guild(db):
     focs, kl = _role("FOCS", 5), _role("KL Main Campus", 4)
     guild = _guild(30, "Opt-In", [focs, kl])
@@ -157,7 +142,6 @@ async def test_tier1_without_student_role_not_granted_in_email_required_guild(db
     member.add_roles.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_tier1_holding_student_role_still_restored_inc_2026_09a(db):
     focs, kl = _role("FOCS", 5), _role("KL Main Campus", 4)
     guild = _guild(31, "Opt-In", [focs, kl])
@@ -195,7 +179,6 @@ def _admin_interaction(user_id: int, guild) -> MagicMock:
     return interaction
 
 
-@pytest.mark.asyncio
 async def test_check_hoster_configured_and_fallback(db):
     guild = _guild(40, "Tenant", [])
     admin = _admin_interaction(111, guild)
@@ -209,7 +192,6 @@ async def test_check_hoster_configured_and_fallback(db):
     assert unconfigured._check_hoster(admin) is True
 
 
-@pytest.mark.asyncio
 async def test_society_bridge_pair_rejects_non_hoster_admin(db):
     cog = _admin_cog(db, 999)
     interaction = _admin_interaction(111, _guild(41, "Tenant", []))
@@ -220,7 +202,6 @@ async def test_society_bridge_pair_rejects_non_hoster_admin(db):
     assert "permission" in interaction.response.send_message.call_args.args[0]
 
 
-@pytest.mark.asyncio
 async def test_unverify_rejects_target_outside_caller_guild(db):
     cog = _admin_cog(db, 999)
     guild = _guild(42, "Tenant", [])
@@ -240,7 +221,6 @@ async def test_unverify_rejects_target_outside_caller_guild(db):
 # --- Item 5: referral generation needs a DB record and honours identity blacklists ---
 
 
-@pytest.mark.asyncio
 async def test_create_referral_blocked_by_student_id_blacklist(db):
     service = GuestService(MagicMock(), db, admin_role_name="Admin")
     await db.record_verification(9001, "hash_ref_banned", "M")
@@ -263,7 +243,6 @@ def _guest_interaction(user, guild) -> MagicMock:
     return interaction
 
 
-@pytest.mark.asyncio
 async def test_referral_generate_rejects_role_without_db_record(db):
     guild = _guild(51, "Main", [])
     cog = GuestCog(MagicMock(), db, GuestService(MagicMock(), db), MagicMock(spec=VerificationService))
@@ -274,7 +253,6 @@ async def test_referral_generate_rejects_role_without_db_record(db):
     assert "Only verified TARUMT students" in interaction.response.send_message.call_args.args[0]
 
 
-@pytest.mark.asyncio
 async def test_referral_generate_email_gate_blocks_tier1_without_student_role(db):
     guild = _guild(52, "Opt-In", [])
     await db.set_guild_email_verification(guild.id, enabled=True)
@@ -294,7 +272,6 @@ async def test_referral_generate_email_gate_blocks_tier1_without_student_role(db
 # --- Item 6: VouchModal never mutates a closed ticket ---
 
 
-@pytest.mark.asyncio
 async def test_vouch_modal_rejects_closed_ticket():
     guest_service = MagicMock()
     guest_service.db.get_guest_ticket_by_id = AsyncMock(return_value={"ticket_id": 1, "status": "APPROVED"})
@@ -330,7 +307,6 @@ def test_extension_cap_boundary():
     assert extension_exceeds_cap(_month_shift(today, 37)) is True
 
 
-@pytest.mark.asyncio
 async def test_verify_refresh_cannot_push_expiry_past_cap(db):
     student_id = "24WMR12331"
     user = MagicMock(spec=discord.Member)

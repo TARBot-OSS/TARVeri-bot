@@ -62,7 +62,7 @@ def main() -> None:
             f"{'Guild ID':<20} | {'Welcome Channel':<18} | {'Help Channel':<18} | {'Guest Role':<15} | {'Review Channel':<18}"
         )
         print("-" * 105)
-        for g_id, w_id, h_id, g_role, r_id, updated in rows:
+        for g_id, w_id, h_id, g_role, r_id, _ in rows:
             w_str = str(w_id) if w_id else "Auto-detect"
             h_str = str(h_id) if h_id else "Auto-detect"
             r_str = str(r_id) if r_id else "Auto-detect"

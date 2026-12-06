@@ -7,7 +7,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
-import pytest
+from conftest import make_role
 
 from tarveri.cogs.verification_cog import (
     ExpiryAnomalyConfirmView,
@@ -98,11 +98,7 @@ def test_is_expiry_date_anomalous():
     assert is_expiry_date_anomalous("invalid-format") == (False, None)
 
 
-@pytest.mark.asyncio
-async def test_extend_expiry_modal(tmp_path):
-    db_path = str(tmp_path / "extend_modal.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_extend_expiry_modal(db):
 
     bot = MagicMock()
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -136,14 +132,8 @@ async def test_extend_expiry_modal(tmp_path):
     assert details["card_expiry_date"] == "2027-05-31"
     assert details["lifecycle_prompt_status"] == "extended"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_further_study_transition_modal(tmp_path):
-    db_path = str(tmp_path / "further_study_modal.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_further_study_transition_modal(db):
 
     bot = MagicMock()
     bot.guilds = []
@@ -180,10 +170,7 @@ async def test_further_study_transition_modal(tmp_path):
     assert transitions[0]["from_level_code"] == "D"
     assert transitions[0]["to_level_code"] == "R"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_student_lifecycle_resolution_view_buttons():
     service = MagicMock(spec=VerificationService)
     db = MagicMock(spec=Database)
@@ -211,11 +198,7 @@ async def test_student_lifecycle_resolution_view_buttons():
     interaction.response.send_modal.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_on_message_expired_student_prompt(tmp_path):
-    db_path = str(tmp_path / "on_msg_expired.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_on_message_expired_student_prompt(db):
 
     bot = MagicMock()
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -259,8 +242,6 @@ async def test_on_message_expired_student_prompt(tmp_path):
     await cog.on_message(message)
     author.send.assert_not_called()
 
-    await db.close()
-
 
 def test_estimate_student_card_expiry():
     from tarveri.config import estimate_student_card_expiry
@@ -278,11 +259,7 @@ def test_estimate_student_card_expiry():
     assert estimate_student_card_expiry(None) is None
 
 
-@pytest.mark.asyncio
-async def test_perform_verification_omitted_expiry_auto_estimates(tmp_path):
-    db_path = str(tmp_path / "auto_estimate.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_perform_verification_omitted_expiry_auto_estimates(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 112233
@@ -325,10 +302,7 @@ async def test_perform_verification_omitted_expiry_auto_estimates(tmp_path):
     assert details["level_code"] == "R"
     assert details["campus_code"] == "W"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_database_startup_backfills_legacy_card_expiry(tmp_path):
     import aiosqlite
 
@@ -377,7 +351,6 @@ async def test_database_startup_backfills_legacy_card_expiry(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_perform_verification_invalid_expiry_validation():
     bot = MagicMock()
     db = MagicMock(spec=Database)
@@ -396,7 +369,6 @@ async def test_perform_verification_invalid_expiry_validation():
     assert "MM/YY" in res
 
 
-@pytest.mark.asyncio
 async def test_student_verification_modal_in_guest_cog():
     from tarveri.cogs.guest_cog import StudentVerificationModal
 
@@ -419,11 +391,7 @@ async def test_student_verification_modal_in_guest_cog():
     interaction.followup.send.assert_called_once()
 
 
-@pytest.mark.asyncio
-async def test_expired_intake_triggers_alumni_notice(tmp_path):
-    db_path = str(tmp_path / "expired_intake.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_expired_intake_triggers_alumni_notice(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 778899
@@ -469,7 +437,6 @@ async def test_expired_intake_triggers_alumni_notice(tmp_path):
     member2.guild = guild
     member2.roles = []
     member2.add_roles = AsyncMock()
-    guild.get_member.return_value = member2
 
     response2 = await service.perform_verification(
         user=member2,
@@ -478,14 +445,8 @@ async def test_expired_intake_triggers_alumni_notice(tmp_path):
     assert "You've been given the following role(s)" in response2
     assert "Alumni / Academic Status Notice" not in response2
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_verification_modal_attaches_lifecycle_view_for_expired_intake(tmp_path):
-    db_path = str(tmp_path / "modal_lifecycle.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_verification_modal_attaches_lifecycle_view_for_expired_intake(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 1111
@@ -528,14 +489,8 @@ async def test_verification_modal_attaches_lifecycle_view_for_expired_intake(tmp
     assert kwargs.get("view") is not None
     assert isinstance(kwargs["view"], StudentLifecycleResolutionView)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_verification_modal_anomalous_expiry_triggers_confirm_view(tmp_path):
-    db_path = str(tmp_path / "anomaly_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_verification_modal_anomalous_expiry_triggers_confirm_view(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 1111
@@ -602,14 +557,8 @@ async def test_verification_modal_anomalous_expiry_triggers_confirm_view(tmp_pat
     details = await db.get_verification_details(member.id)
     assert details["card_expiry_date"] == "2007-06-30"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_expiry_anomaly_auto_calculate_and_reenter_flow(tmp_path):
-    db_path = str(tmp_path / "auto_calc_test.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_expiry_anomaly_auto_calculate_and_reenter_flow(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 2222
@@ -648,9 +597,7 @@ async def test_expiry_anomaly_auto_calculate_and_reenter_flow(tmp_path):
         service=service,
         db=db,
         student_id="24WMD09867",
-        raw_expiry_input="06/07",
         parsed_iso_date="2007-06-30",
-        anomaly_reason="Year is in past",
     )
     interaction1 = MagicMock(spec=discord.Interaction)
     interaction1.user = member1
@@ -667,9 +614,7 @@ async def test_expiry_anomaly_auto_calculate_and_reenter_flow(tmp_path):
         service=service,
         db=db,
         student_id="24WMD09868",
-        raw_expiry_input="06/07",
         parsed_iso_date="2007-06-30",
-        anomaly_reason="Year is in past",
     )
     interaction2 = MagicMock(spec=discord.Interaction)
     interaction2.response.send_modal = AsyncMock()
@@ -689,14 +634,8 @@ async def test_expiry_anomaly_auto_calculate_and_reenter_flow(tmp_path):
     details2 = await db.get_verification_details(member2.id)
     assert details2["card_expiry_date"] == "2026-07-06"
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_verify_slash_command_with_anomalous_expiry(tmp_path):
-    db_path = str(tmp_path / "slash_anomaly.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_verify_slash_command_with_anomalous_expiry(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 3333
@@ -731,14 +670,8 @@ async def test_verify_slash_command_with_anomalous_expiry(tmp_path):
     kwargs = interaction.followup.send.call_args[1]
     assert isinstance(kwargs.get("view"), ExpiryAnomalyConfirmView)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_guest_cog_student_verification_modal_anomalous_expiry(tmp_path):
-    db_path = str(tmp_path / "guest_anomaly.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_guest_cog_student_verification_modal_anomalous_expiry(db):
 
     from tarveri.cogs.guest_cog import StudentVerificationModal
 
@@ -772,14 +705,8 @@ async def test_guest_cog_student_verification_modal_anomalous_expiry(tmp_path):
     kwargs = interaction.followup.send.call_args[1]
     assert isinstance(kwargs.get("view"), ExpiryAnomalyConfirmView)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_student_dropout_confirm_modal_validation(tmp_path):
-    db_path = str(tmp_path / "dropout_validation.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_student_dropout_confirm_modal_validation(db):
 
     bot = MagicMock()
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -787,7 +714,7 @@ async def test_student_dropout_confirm_modal_validation(tmp_path):
     user_id = 998800
     await db.record_verification(user_id, "hash_drop", "M", campus_code="W", level_code="R")
 
-    modal = StudentDropoutConfirmModal(service, db)
+    modal = StudentDropoutConfirmModal(service)
 
     # 1. Invalid confirmation phrase should be rejected
     modal.confirmation._value = "I am quitting"
@@ -819,28 +746,16 @@ async def test_student_dropout_confirm_modal_validation(tmp_path):
     # DB record should be deleted
     assert await db.get_verification_by_user(user_id) is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_process_student_dropout_service_lifecycle(tmp_path):
-    db_path = str(tmp_path / "dropout_service.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_process_student_dropout_service_lifecycle(db):
 
     guild = MagicMock(spec=discord.Guild)
     guild.id = 1234
     guild.name = "TARUMT Main Campus"
 
-    fac_role = MagicMock(spec=discord.Role)
-    fac_role.name = "FOCS"
-    fac_role.position = 5
-    camp_role = MagicMock(spec=discord.Role)
-    camp_role.name = "KL Main Campus"
-    camp_role.position = 4
-    lvl_role = MagicMock(spec=discord.Role)
-    lvl_role.name = "Degree"
-    lvl_role.position = 3
+    fac_role = make_role("FOCS", 5)
+    camp_role = make_role("KL Main Campus", 4)
+    lvl_role = make_role("Degree", 3)
 
     bot = MagicMock()
     bot.guilds = [guild]
@@ -850,9 +765,7 @@ async def test_process_student_dropout_service_lifecycle(tmp_path):
     user_id = 554433
     await db.record_verification(user_id, "hash_drop_2", "M", campus_code="W", level_code="R")
 
-    guest_role = MagicMock(spec=discord.Role)
-    guest_role.name = "Guest(Approved)"
-    guest_role.position = 2
+    guest_role = make_role("Guest(Approved)", 2)
     guild.create_role = AsyncMock(return_value=guest_role)
 
     member = MagicMock(spec=discord.Member)
@@ -888,14 +801,8 @@ async def test_process_student_dropout_service_lifecycle(tmp_path):
     err_res = await service.process_student_dropout(member)
     assert err_res["success"] is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_dropout_slash_command(tmp_path):
-    db_path = str(tmp_path / "dropout_slash.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_dropout_slash_command(db):
 
     bot = MagicMock()
     service = VerificationService(bot, db, "secret", RateLimiter())
@@ -923,10 +830,7 @@ async def test_dropout_slash_command(tmp_path):
     modal_arg = interaction.response.send_modal.call_args[0][0]
     assert isinstance(modal_arg, StudentDropoutConfirmModal)
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_path):
     db = Database(str(tmp_path / "dropout_blacklist.db"))
     await db.connect()
@@ -935,9 +839,7 @@ async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_pat
         guild.id = 4321
         guild.name = "Blacklisting Campus"
         guild.roles = []
-        guest_role = MagicMock(spec=discord.Role)
-        guest_role.name = "Guest(Approved)"
-        guest_role.position = 2
+        guest_role = make_role("Guest(Approved)", 2)
         guild.create_role = AsyncMock(return_value=guest_role)
         me = MagicMock()
         me.guild_permissions.manage_roles = True
@@ -966,3 +868,14 @@ async def test_process_student_dropout_skips_guest_role_when_blacklisted(tmp_pat
         member.add_roles.assert_not_called()
     finally:
         await db.close()
+
+
+def test_expired_card_gets_alumni_notice():
+    notice = VerificationService._expired_card_notice("2000-01-01")
+    assert "Alumni / Academic Status Notice" in notice
+    assert "TARUMT Alumni" in notice
+
+
+def test_valid_card_gets_no_notice():
+    assert VerificationService._expired_card_notice("2999-01-01") == ""
+    assert VerificationService._expired_card_notice(None) == ""

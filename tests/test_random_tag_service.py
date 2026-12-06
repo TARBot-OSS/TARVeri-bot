@@ -1,23 +1,14 @@
 from unittest.mock import AsyncMock, MagicMock
 
-import pytest
-
 from tarveri.services.random_tag_service import RandomTagService, calculate_next_random_delay
 
 
-@pytest.mark.asyncio
 async def test_calculate_next_random_delay():
     delay = calculate_next_random_delay(15, 60)
     assert 15 * 60 <= delay <= 61 * 60
 
 
-@pytest.mark.asyncio
-async def test_random_tag_service_config(tmp_path):
-    from tarveri.database import Database
-
-    db_path = str(tmp_path / "test_random_tag.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_random_tag_service_config(db):
 
     bot = MagicMock()
     bot.guilds = []
@@ -50,16 +41,9 @@ async def test_random_tag_service_config(tmp_path):
     assert updated["word_rotation_mode"] == "round_robin"
 
     service.stop()
-    await db.close()
 
 
-@pytest.mark.asyncio
-async def test_random_tag_execution_strictly_general(tmp_path):
-    from tarveri.database import Database
-
-    db_path = str(tmp_path / "test_tag_exec.db")
-    db = Database(db_path)
-    await db.connect()
+async def test_random_tag_execution_strictly_general(db):
 
     bot = MagicMock()
     guild = MagicMock()
@@ -107,7 +91,6 @@ async def test_random_tag_execution_strictly_general(tmp_path):
     assert sent_args["content"] == "Yo <@111222333>"
 
     service.stop()
-    await db.close()
 
 
 def _guild_with_general(guild_id: int) -> tuple[MagicMock, MagicMock]:
@@ -126,7 +109,6 @@ def _guild_with_general(guild_id: int) -> tuple[MagicMock, MagicMock]:
     return guild, general
 
 
-@pytest.mark.asyncio
 async def test_worker_survives_its_own_config_updates(tmp_path, monkeypatch):
     """Regression: round_robin + midnight reset inside the worker used to cancel the worker itself."""
     import asyncio
@@ -172,7 +154,6 @@ async def test_worker_survives_its_own_config_updates(tmp_path, monkeypatch):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_worker_keeps_running_after_transient_error(tmp_path, monkeypatch):
     import asyncio
 
@@ -209,7 +190,6 @@ async def test_worker_keeps_running_after_transient_error(tmp_path, monkeypatch)
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_on_ready_starts_workers_for_enabled_guilds():
     """setup_hook() runs with an empty guild cache; on_ready must start the workers."""
     import asyncio
@@ -235,7 +215,6 @@ async def test_on_ready_starts_workers_for_enabled_guilds():
     bot.random_tag_service.refresh_all_workers.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 async def test_randomtag_dashboard_rejects_member_without_manage_guild():
     from tarveri.cogs.random_tag_cog import RandomTagCog
 

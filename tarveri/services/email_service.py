@@ -457,7 +457,6 @@ class EmailService:
         from_email: str,
         from_name: str,
         use_tls: bool,
-        relay_label: str = "SMTP",
     ) -> tuple[bool, str | None]:
         """Asynchronously transmits an email to a specific SMTP endpoint via aiosmtplib."""
         msg = MIMEMultipart("alternative")
@@ -564,7 +563,6 @@ class EmailService:
                     from_email=self.settings.smtp_from_email,
                     from_name=self.settings.smtp_from_name,
                     use_tls=self.settings.smtp_use_tls,
-                    relay_label="Primary SMTP",
                 )
                 if primary_ok:
                     await self._primary_breaker.record_success()
@@ -615,7 +613,6 @@ class EmailService:
             from_email=fallback_from_email,
             from_name=fallback_from_name,
             use_tls=self.settings.smtp_fallback_use_tls,
-            relay_label="Fallback Direct SMTP",
         )
         if fallback_ok:
             logger.info(
@@ -633,29 +630,3 @@ class EmailService:
             f"Fallback SMTP delivery also failed to {mask_email(to_email)} via {fallback_host}:{self.settings.smtp_fallback_port}: {fallback_err}"
         )
         return False
-
-    def _send_smtp_sync(
-        self,
-        to_email: str,
-        otp_code: str,
-        server_name: str,
-        ttl_minutes: int,
-    ) -> bool:
-        """Synchronous bridge helper for running SMTP dispatch."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-
-        if loop and loop.is_running():
-            # Already in an event loop
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(
-                    asyncio.run,
-                    self._send_smtp_async(to_email, otp_code, server_name, ttl_minutes),
-                )
-                return future.result()
-        else:
-            return asyncio.run(self._send_smtp_async(to_email, otp_code, server_name, ttl_minutes))

@@ -8,11 +8,8 @@ from tarveri.database import Database
 from tarveri.services.outage_service import DEFAULT_PROBE_TARGETS, OutageService
 
 
-@pytest.mark.asyncio
-async def test_outage_service_initialization(tmp_path):
+async def test_outage_service_initialization(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_init.db"))
-    await db.connect()
 
     service = OutageService(bot, db, timeout_seconds=300, probe_interval=15, alert_grace_seconds=20)
     assert service.timeout_seconds == 300
@@ -26,14 +23,9 @@ async def test_outage_service_initialization(tmp_path):
     assert service.disconnect_duration == 0.0
     assert service.last_probe_success is True
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_check_connectivity_success(tmp_path):
+async def test_outage_service_check_connectivity_success(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_probe_ok.db"))
-    await db.connect()
 
     service = OutageService(bot, db)
 
@@ -49,14 +41,9 @@ async def test_outage_service_check_connectivity_success(tmp_path):
         assert service.last_probe_success is True
         assert service.last_probe_latency_ms == latency
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_check_connectivity_failure(tmp_path):
+async def test_outage_service_check_connectivity_failure(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_probe_fail.db"))
-    await db.connect()
 
     service = OutageService(bot, db)
 
@@ -67,14 +54,9 @@ async def test_outage_service_check_connectivity_failure(tmp_path):
         assert service.last_probe_success is False
         assert service.last_probe_latency_ms is None
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_disconnect_and_reconnect_lifecycle(tmp_path):
+async def test_outage_service_disconnect_and_reconnect_lifecycle(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_lifecycle.db"))
-    await db.connect()
 
     service = OutageService(bot, db, timeout_seconds=300)
 
@@ -95,14 +77,9 @@ async def test_outage_service_disconnect_and_reconnect_lifecycle(tmp_path):
     assert service.disconnected_at is None
     assert service.disconnect_duration == 0.0
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_on_power_signal(tmp_path):
+async def test_outage_service_on_power_signal(db):
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_power.db"))
-    await db.connect()
 
     service = OutageService(bot, db)
     assert not service._shutdown_triggered
@@ -111,10 +88,7 @@ async def test_outage_service_on_power_signal(tmp_path):
     assert service._shutdown_triggered is True
     assert "SIGPWR" in (service._shutdown_reason or "")
 
-    await db.close()
 
-
-@pytest.mark.asyncio
 async def test_outage_service_watchdog_shutdown_on_timeout(tmp_path):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, False, True])
@@ -139,7 +113,6 @@ async def test_outage_service_watchdog_shutdown_on_timeout(tmp_path):
     await db.close()
 
 
-@pytest.mark.asyncio
 async def test_outage_service_watchdog_aborts_shutdown_when_reconnected(tmp_path):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, False, True])
@@ -168,13 +141,9 @@ async def test_outage_service_watchdog_aborts_shutdown_when_reconnected(tmp_path
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_outage_service_start_and_stop(tmp_path):
+async def test_outage_service_start_and_stop(db):
     bot = MagicMock()
     bot.is_closed = MagicMock(return_value=False)
-
-    db = Database(str(tmp_path / "outage_task.db"))
-    await db.connect()
 
     service = OutageService(bot, db, timeout_seconds=300, probe_interval=1)
 
@@ -185,17 +154,11 @@ async def test_outage_service_start_and_stop(tmp_path):
     service.stop()
     assert not service.is_running
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_debounce_suppresses_quick_resumes(tmp_path):
+async def test_outage_service_debounce_suppresses_quick_resumes(db):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, True])
     bot.close = AsyncMock()
-
-    db = Database(str(tmp_path / "outage_debounce.db"))
-    await db.connect()
 
     # 20s alert grace period
     service = OutageService(bot, db, timeout_seconds=300, probe_interval=1, alert_grace_seconds=20)
@@ -218,17 +181,11 @@ async def test_outage_service_debounce_suppresses_quick_resumes(tmp_path):
     assert service.is_outage_active is False
     assert service.alert_logged is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_debounce_alerts_immediately_when_offline(tmp_path):
+async def test_outage_service_debounce_alerts_immediately_when_offline(db):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, True])
     bot.close = AsyncMock()
-
-    db = Database(str(tmp_path / "outage_offline_alert.db"))
-    await db.connect()
 
     service = OutageService(bot, db, timeout_seconds=300, probe_interval=1, alert_grace_seconds=20)
     service.on_disconnect()
@@ -249,17 +206,11 @@ async def test_outage_service_debounce_alerts_immediately_when_offline(tmp_path)
     assert service.is_outage_active is False
     assert service.alert_logged is False
 
-    await db.close()
 
-
-@pytest.mark.asyncio
-async def test_outage_service_debounce_alerts_on_sustained_gateway_disconnect(tmp_path):
+async def test_outage_service_debounce_alerts_on_sustained_gateway_disconnect(db):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, True])
     bot.close = AsyncMock()
-
-    db = Database(str(tmp_path / "outage_sustained_alert.db"))
-    await db.connect()
 
     service = OutageService(bot, db, timeout_seconds=300, probe_interval=1, alert_grace_seconds=20)
     service.on_disconnect()
@@ -272,8 +223,6 @@ async def test_outage_service_debounce_alerts_on_sustained_gateway_disconnect(tm
             await service._watchdog_loop()
 
     assert service.alert_logged is True
-
-    await db.close()
 
 
 def test_settings_outage_watchdog_env_parsing(monkeypatch):
@@ -295,7 +244,6 @@ def test_settings_outage_watchdog_env_parsing(monkeypatch):
     assert s2.enable_outage_watchdog is False
 
 
-@pytest.mark.asyncio
 async def test_outage_watchdog_skips_alert_when_reconnected_during_probe(tmp_path):
     bot = MagicMock()
     bot.is_closed = MagicMock(side_effect=[False, True])
@@ -323,13 +271,10 @@ async def test_outage_watchdog_skips_alert_when_reconnected_during_probe(tmp_pat
     await db.close()
 
 
-@pytest.mark.asyncio
-async def test_outage_check_connectivity_propagates_cancellation(tmp_path):
+async def test_outage_check_connectivity_propagates_cancellation(db):
     import asyncio
 
     bot = MagicMock()
-    db = Database(str(tmp_path / "outage_cancel.db"))
-    await db.connect()
 
     service = OutageService(bot, db)
     mock_writer = MagicMock()
@@ -338,5 +283,3 @@ async def test_outage_check_connectivity_propagates_cancellation(tmp_path):
     with patch("asyncio.open_connection", AsyncMock(return_value=(MagicMock(), mock_writer))):
         with pytest.raises(asyncio.CancelledError):
             await service.check_connectivity(timeout=1.0)
-
-    await db.close()

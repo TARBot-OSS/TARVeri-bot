@@ -8,7 +8,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import discord
 from discord import app_commands
@@ -39,7 +39,6 @@ from tarveri.views.verification_views import (
     AlumniClaimModal,
     AlumniEmailConfirmationView,
     ExpiryAnomalyConfirmView,
-    ExtendExpiryAnomalyConfirmView,
     ExtendExpiryModal,
     FurtherStudyTransitionModal,
     OtpVerificationPromptView,
@@ -48,7 +47,7 @@ from tarveri.views.verification_views import (
     StudentLifecycleResolutionView,
     StudentOtpModal,
     VerificationModal,
-    build_alumni_email_confirm_embed,
+    _maybe_lifecycle_view,
     build_expiry_anomaly_embed,
     start_email_otp_flow,
 )
@@ -61,7 +60,6 @@ __all__ = [
     "AlumniClaimModal",
     "AlumniEmailConfirmationView",
     "ExpiryAnomalyConfirmView",
-    "ExtendExpiryAnomalyConfirmView",
     "ExtendExpiryModal",
     "FurtherStudyTransitionModal",
     "OtpVerificationPromptView",
@@ -71,7 +69,6 @@ __all__ = [
     "StudentOtpModal",
     "VerificationCog",
     "VerificationModal",
-    "build_alumni_email_confirm_embed",
     "build_expiry_anomaly_embed",
 ]
 
@@ -141,16 +138,13 @@ class VerificationCog(commands.Cog, name="Verification"):
                     embed = build_expiry_anomaly_embed(
                         raw_input=raw_expiry,
                         parsed_iso=iso_expiry,
-                        student_id=raw_student_id,
                         anomaly_reason=anomaly_reason or "",
                     )
                     view = ExpiryAnomalyConfirmView(
                         service=self.service,
                         db=self.db,
                         student_id=raw_student_id,
-                        raw_expiry_input=raw_expiry,
                         parsed_iso_date=iso_expiry,
-                        anomaly_reason=anomaly_reason or "",
                     )
                     await interaction.followup.send(embed=embed, view=view, ephemeral=True)
                     schedule_ttl_delete(interaction, delay=180.0)
@@ -192,17 +186,7 @@ class VerificationCog(commands.Cog, name="Verification"):
                 raw_student_id,
                 **kwargs,
             )
-            view = None
-            if self.db and isinstance(interaction.user.id, int):
-                try:
-                    details = await self.db.get_verification_details(interaction.user.id)
-                    if details and details.get("is_alumni") == 0:
-                        card_exp = details.get("card_expiry_date")
-                        today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                        if card_exp and card_exp < today_iso:
-                            view = StudentLifecycleResolutionView(self.service, self.db)
-                except Exception as e:
-                    logger.debug("Could not determine student lifecycle state: %s", e)
+            view = await _maybe_lifecycle_view(self.service, self.db, interaction.user.id)
 
             if view:
                 await interaction.followup.send(response_text, view=view, ephemeral=True)
@@ -407,7 +391,7 @@ class VerificationCog(commands.Cog, name="Verification"):
             schedule_ttl_delete(interaction, delay=30.0)
             return
 
-        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service, self.db))
+        await interaction.response.send_modal(StudentDropoutConfirmModal(self.service))
 
     def invalidate_guild_cache(self, guild_id: int | None = None) -> None:
         """Clears cached channel settings for a guild or all guilds."""
@@ -865,8 +849,6 @@ class VerificationCog(commands.Cog, name="Verification"):
         if not card_expiry:
             return
 
-        from datetime import datetime, timedelta
-
         now_dt = datetime.now(get_configured_tz())
         today_iso = now_dt.strftime("%Y-%m-%d")
         if card_expiry >= today_iso:
@@ -941,17 +923,7 @@ class VerificationCog(commands.Cog, name="Verification"):
                 else:
                     response = await self.service.perform_verification(message.author, student_id_input)
                 if response:
-                    view = None
-                    if self.db and isinstance(message.author.id, int):
-                        try:
-                            details = await self.db.get_verification_details(message.author.id)
-                            if details and details.get("is_alumni") == 0:
-                                card_exp = details.get("card_expiry_date")
-                                today_iso = datetime.now(get_configured_tz()).strftime("%Y-%m-%d")
-                                if card_exp and card_exp < today_iso:
-                                    view = StudentLifecycleResolutionView(self.service, self.db)
-                        except Exception as e:
-                            logger.debug("Could not determine student lifecycle state: %s", e)
+                    view = await _maybe_lifecycle_view(self.service, self.db, message.author.id)
                     if view:
                         await message.author.send(response, view=view)
                     else:

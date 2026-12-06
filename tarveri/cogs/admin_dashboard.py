@@ -11,14 +11,11 @@ from discord import ui
 from tarveri.cogs.admin_dashboard_actions import DashboardActionsMixin
 from tarveri.cogs.admin_dashboard_components import (
     AdminCategorySelect,
-    ChannelSelectComponent,
-    RoleSelectComponent,
 )
 from tarveri.cogs.admin_dashboard_embeds import DashboardEmbedsMixin
 from tarveri.cogs.admin_dashboard_modals import (
     AlumniRevokeModal,
     GuestRoleModal,
-    RuntimeSettingsModal,
     UnverifyModal,
     UserLookupModal,
     _extract_user_id,
@@ -34,10 +31,7 @@ __all__ = [
     "AdminCategorySelect",
     "AdminDashboardView",
     "AlumniRevokeModal",
-    "ChannelSelectComponent",
     "GuestRoleModal",
-    "RoleSelectComponent",
-    "RuntimeSettingsModal",
     "UnverifyModal",
     "UserLookupModal",
     "_extract_user_id",

@@ -14,11 +14,8 @@ from typing import Any
 import discord
 
 from tarveri.config import (
-    CAMPUS_ROLE_NAMES,
-    FACULTY_ROLE_NAMES,
     FACULTY_ROLES,
     GUEST_ROLE_PATTERN,
-    STUDY_LEVEL_ROLE_NAMES,
     get_configured_tz,
     hash_email,
     hash_student_id,
@@ -50,8 +47,6 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             }
 
         # Validate year (from 1969 TAR College founding to realistic graduation window)
-        from datetime import datetime
-
         current_year = datetime.now().year
         if graduated_year < 1969 or graduated_year > current_year + 5:
             return {
@@ -183,14 +178,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             if not member:
                 continue
 
-            roles_to_remove = [
-                r
-                for r in getattr(member, "roles", [])
-                if any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-                or self._match_alumni_role_in_list([r]) is not None
-            ]
+            roles_to_remove = [r for r in getattr(member, "roles", []) if self._is_student_role(r)]
 
             me = getattr(guild, "me", None)
             can_manage = (
@@ -261,10 +249,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
         roles_to_remove = [
             r
             for r in getattr(member, "roles", [])
-            if any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-            or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-            or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-            or self._match_alumni_role_in_list([r]) is not None
+            if self._is_student_role(r)
             or bool(GUEST_ROLE_PATTERN.search(getattr(r, "name", "")))
             or (configured_guest and str(getattr(r, "name", "")).strip().lower() == configured_guest)
         ]
@@ -678,14 +663,7 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             if not member:
                 continue
             member_roles = getattr(member, "roles", []) or []
-            roles_to_strip = [
-                r
-                for r in member_roles
-                if any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-                or self._match_alumni_role_in_list([r]) is not None
-            ]
+            roles_to_strip = [r for r in member_roles if self._is_student_role(r)]
             manageable = [
                 r
                 for r in roles_to_strip

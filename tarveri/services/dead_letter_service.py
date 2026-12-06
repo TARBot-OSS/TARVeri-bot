@@ -57,10 +57,6 @@ class DeadLetterQueueService:
         self._last_purge_time: float = 0.0
         self._process_lock = asyncio.Lock()
 
-    @property
-    def is_running(self) -> bool:
-        return self._is_running
-
     def start(self) -> None:
         """Starts the background DLQ worker task."""
         if not getattr(self.settings, "enable_dead_letter_queue", True):

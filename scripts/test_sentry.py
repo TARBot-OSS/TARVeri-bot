@@ -55,8 +55,7 @@ def main() -> None:
 
     print("\n⚡ Triggering deliberate ZeroDivisionError (1 / 0)...")
     try:
-        # Deliberate division by zero
-        pass
+        raise ZeroDivisionError("Deliberate Sentry test division by zero")
     except ZeroDivisionError as err:
         event_id = sentry_sdk.capture_exception(err)
         # Flush Sentry event buffer to ensure delivery before script exits

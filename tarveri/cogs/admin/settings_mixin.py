@@ -154,24 +154,6 @@ class AdminSettingsCommands:
         await interaction.followup.send(f"✅ {desc}", ephemeral=True)
         schedule_ttl_delete(interaction, delay=60.0)
 
-    # Legacy individual helper aliases for direct backwards compatibility
-    async def setwelcomec(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None) -> None:
-        await self.set_channel(interaction, channel_type="welcome", channel=channel)
-
-    async def sethelpc(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None) -> None:
-        await self.set_channel(interaction, channel_type="help", channel=channel)
-
-    async def setreviewchannel(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
-    ) -> None:
-        await self.set_channel(interaction, channel_type="review", channel=channel)
-
-    async def setguestrole(self, interaction: discord.Interaction, role_name: str | None = None) -> None:
-        await self.set_role(interaction, role_type="guest", role_name=role_name)
-
-    async def setadminrole(self, interaction: discord.Interaction, role: discord.Role | None = None) -> None:
-        await self.set_role(interaction, role_type="admin", role=role)
-
     @admin_group.command(
         name="email_verification",
         description="Configure whether student email OTP verification is required in this server.",
@@ -388,26 +370,7 @@ class AdminSettingsCommands:
 
         await interaction.response.defer(ephemeral=True)
 
-        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
-
-        guest_service = getattr(self.bot, "guest_service", None)
-        if not guest_service:
-            from tarveri.services.guest_service import GuestService
-
-            guest_service = GuestService(
-                bot=self.bot,
-                db=self.db,
-                rate_limiter=self.rate_limiter,
-                admin_role_name=self.admin_role_name,
-            )
-
-        email_required = (
-            await self.db.is_guild_email_verification_enabled(interaction.guild.id) if interaction.guild else False
-        )
-        guild_name = interaction.guild.name if interaction.guild else "the Server"
-        embed = build_gateway_panel_embed(guild_name=guild_name, require_email=email_required)
-
-        view = VerificationGatewayView(self.service, guest_service)
+        embed, view = await self._build_gateway_panel(interaction.guild)
         try:
             await target_ch.send(embed=embed, view=view)
             await interaction.followup.send(
@@ -416,9 +379,3 @@ class AdminSettingsCommands:
         except (discord.HTTPException, discord.Forbidden) as e:
             await interaction.followup.send(f"❌ Failed to send gateway panel: {e}", ephemeral=True)
         schedule_ttl_delete(interaction, delay=60.0)
-
-    # Legacy alias
-    async def send_gateway_panel(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
-    ) -> None:
-        await self.panel(interaction, channel=channel)

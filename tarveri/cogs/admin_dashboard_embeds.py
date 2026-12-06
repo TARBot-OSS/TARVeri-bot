@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 import logging
-from typing import TYPE_CHECKING
 
 import discord
 
@@ -22,9 +21,6 @@ from tarveri.services.log_service import (
 from tarveri.services.update_checker import UpdateCheckerService
 from tarveri.services.uptime_service import format_duration_seconds
 from tarveri.utils import format_ticket_seq
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger("tarveri")
 
@@ -261,21 +257,19 @@ class DashboardEmbedsMixin:
         )
         return embed
 
-    async def build_tickets_embed(self, guild: discord.Guild | None, status_filter: str | None = None) -> discord.Embed:
+    async def build_tickets_embed(self, guild: discord.Guild | None) -> discord.Embed:
         if not guild:
             return discord.Embed(
                 title="🎟️ Guest Review Tickets", description="Must be run in a server.", color=discord.Color.red()
             )
 
-        tickets = await self.cog.db.list_guest_tickets(guild.id, status=status_filter, limit=6)
+        tickets = await self.cog.db.list_guest_tickets(guild.id, limit=6)
         embed = discord.Embed(
             title=f"🎟️ Recent Guest Review Tickets — {guild.name}",
             color=discord.Color.dark_teal(),
         )
         if not tickets:
-            embed.description = (
-                f"No guest review tickets found{' with status ' + status_filter if status_filter else ''}."
-            )
+            embed.description = "No guest review tickets found."
             return embed
 
         embed.description = f"Showing **{len(tickets)}** recent ticket(s):"
@@ -544,7 +538,7 @@ class DashboardEmbedsMixin:
         if user_audit_logs:
             audit_lines = []
             for log_row in user_audit_logs:
-                ts, lvl, ev_type, g_name, _, msg = log_row
+                ts, _, ev_type, g_name, _, msg = log_row
                 g_str = f" [{g_name}]" if g_name else ""
                 audit_lines.append(f"• `{ts}` **[{ev_type}]**{g_str}: {msg}")
             embed.add_field(name="📜 Recent Audit Activity", value="\n".join(audit_lines), inline=False)
