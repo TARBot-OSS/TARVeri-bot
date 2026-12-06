@@ -37,12 +37,9 @@ class BaseVerificationMixin:
     rate_limiter: RateLimiter
     settings: Settings
     email_service: EmailService | None
-    _guild_role_locks: dict[int, asyncio.Lock]
 
     def _get_guild_role_lock(self, guild_id: int) -> asyncio.Lock:
-        if guild_id not in self._guild_role_locks:
-            self._guild_role_locks[guild_id] = asyncio.Lock()
-        return self._guild_role_locks[guild_id]
+        raise NotImplementedError  # provided by VerificationService via its shared RoleManager
 
     async def _is_blacklisted_in_guild(
         self,

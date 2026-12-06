@@ -5,13 +5,10 @@ Pending Mass Actions and Bounced Emails repository mixin.
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any
 
 from tarveri.config import now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class MassActionRepoMixin(BaseRepoMixin):
@@ -252,7 +249,3 @@ class MassActionRepoMixin(BaseRepoMixin):
                 (email_hash,),
             )
             return cursor.rowcount > 0
-
-    # ------------------------------------------------------------------
-    # Uptime Tracking & Downtime Analytics
-    # ------------------------------------------------------------------

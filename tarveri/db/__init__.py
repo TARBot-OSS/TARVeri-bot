@@ -2,7 +2,6 @@
 Database domain repository mixins for TARVeri.
 """
 
-from tarveri.db.base import BaseRepoMixin
 from tarveri.db.blacklist_repo import BlacklistRepoMixin
 from tarveri.db.dlq_repo import DeadLetterRepoMixin
 from tarveri.db.guest_repo import GuestRepoMixin
@@ -13,7 +12,6 @@ from tarveri.db.uptime_repo import UptimeRepoMixin
 from tarveri.db.verification_repo import VerificationRepoMixin
 
 __all__ = [
-    "BaseRepoMixin",
     "BlacklistRepoMixin",
     "DeadLetterRepoMixin",
     "GuestRepoMixin",

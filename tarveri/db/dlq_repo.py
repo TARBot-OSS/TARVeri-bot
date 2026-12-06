@@ -5,15 +5,12 @@ Dead Letter Queue (DLQ) repository mixin.
 from __future__ import annotations
 
 import json
-import logging
 from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import Any
 
 from tarveri.config import get_configured_tz, now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class DeadLetterRepoMixin(BaseRepoMixin):

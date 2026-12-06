@@ -4,12 +4,9 @@ Uptime, Heartbeat, and Outage SLA repository mixin.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class UptimeRepoMixin(BaseRepoMixin):
@@ -226,7 +223,3 @@ class UptimeRepoMixin(BaseRepoMixin):
         cursor = await self._conn.execute("SELECT COALESCE(SUM(duration_seconds), 0.0) FROM service_downtime_events;")
         row = await cursor.fetchone()
         return float(row[0]) if row and row[0] is not None else 0.0
-
-    # ==========================================
-    # 📬 Dead Letter Queue (DLQ)
-    # ==========================================

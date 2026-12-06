@@ -435,8 +435,6 @@ class TARVeriBot(commands.Bot):
         """Global handler for unhandled exceptions raised during Discord events."""
         logger.error(f"Unhandled exception in Discord event '{event_method}'", exc_info=True)
         if getattr(self, "dead_letter_service", None):
-            import sys
-
             _, exc_val, _ = sys.exc_info()
             if exc_val and not isinstance(exc_val, asyncio.CancelledError):
                 try:
@@ -457,8 +455,6 @@ async def run_bot(settings: Settings | None = None) -> None:
 
     setup_logger(
         log_file=settings.log_file,
-        max_bytes=settings.log_max_bytes,
-        backup_count=settings.log_backup_count,
         tz_name=settings.timezone_name,
         logs_dir=settings.logs_dir,
     )

@@ -633,29 +633,3 @@ class EmailService:
             f"Fallback SMTP delivery also failed to {mask_email(to_email)} via {fallback_host}:{self.settings.smtp_fallback_port}: {fallback_err}"
         )
         return False
-
-    def _send_smtp_sync(
-        self,
-        to_email: str,
-        otp_code: str,
-        server_name: str,
-        ttl_minutes: int,
-    ) -> bool:
-        """Synchronous bridge helper for running SMTP dispatch."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            loop = None
-
-        if loop and loop.is_running():
-            # Already in an event loop
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(
-                    asyncio.run,
-                    self._send_smtp_async(to_email, otp_code, server_name, ttl_minutes),
-                )
-                return future.result()
-        else:
-            return asyncio.run(self._send_smtp_async(to_email, otp_code, server_name, ttl_minutes))

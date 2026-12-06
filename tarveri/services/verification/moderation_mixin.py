@@ -50,8 +50,6 @@ class ModerationAndRevocationMixin(BaseVerificationMixin):
             }
 
         # Validate year (from 1969 TAR College founding to realistic graduation window)
-        from datetime import datetime
-
         current_year = datetime.now().year
         if graduated_year < 1969 or graduated_year > current_year + 5:
             return {

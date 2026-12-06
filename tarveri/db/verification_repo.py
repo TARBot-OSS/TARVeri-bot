@@ -4,14 +4,11 @@ Student Verification, Alumni, and Audit Logging repository mixin.
 
 from __future__ import annotations
 
-import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from tarveri.config import get_configured_tz, now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class VerificationRepoMixin(BaseRepoMixin):
@@ -328,8 +325,6 @@ class VerificationRepoMixin(BaseRepoMixin):
         if not self._conn:
             raise RuntimeError("Database connection is not open.")
         if not before_date:
-            from tarveri.config import get_configured_tz
-
             now_dt = datetime.now(get_configured_tz())
             before_date = now_dt.strftime("%Y-%m-%d")
 

@@ -6,7 +6,6 @@ import inspect
 import io
 import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
 
 import discord
 
@@ -35,9 +34,6 @@ from tarveri.services.unverified_export import (
     package_export,
 )
 from tarveri.utils import schedule_ttl_delete
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger("tarveri")
 

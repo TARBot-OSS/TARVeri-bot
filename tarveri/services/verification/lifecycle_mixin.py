@@ -106,7 +106,6 @@ class AcademicLifecycleMixin(BaseVerificationMixin):
 
         from_faculty_name = FACULTY_ROLES.get(from_faculty, from_faculty)
         from_level_name = STUDY_LEVEL_ROLES.get(from_level, from_level)
-        CAMPUS_ROLES.get(from_campus, from_campus)
 
         # Keep a previously attested email unless a newly OTP-attested one replaces it.
         stored_email_hash = current_details.get("student_email_hash")

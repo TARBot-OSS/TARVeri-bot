@@ -88,16 +88,6 @@ def get_admin_role_or_fallback(
     return None
 
 
-def get_admin_role_mention(guild: discord.Guild, admin_role_name: str = "TARVeri Admin") -> str:
-    """Returns a clickable role mention or owner mention if no admin role found."""
-    role = get_admin_role_or_fallback(guild, admin_role_name)
-    if role:
-        return role.mention
-    if getattr(guild, "owner", None):
-        return f"<@{guild.owner_id}>"
-    return "@Staff"
-
-
 def _role_grants_admin(role: Any) -> bool:
     """True when a role carries Administrator or Manage Server.
 
@@ -489,7 +479,7 @@ class RejectReasonModal(discord.ui.Modal, title="🛑 Rejection Reason"):
         if not interaction.guild:
             return
         await interaction.response.defer(ephemeral=True)
-        success, reply_msg = await self.guest_service.reject_guest_application(
+        _, reply_msg = await self.guest_service.reject_guest_application(
             ticket=self.ticket,
             guild=interaction.guild,
             admin_user=interaction.user,

@@ -4,13 +4,10 @@ Cross-Bot Society Bridge repository mixin for TARVeri.
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from tarveri.config import now_formatted
 from tarveri.db.base import BaseRepoMixin
-
-logger = logging.getLogger("tarveri")
 
 
 class SocietyBridgeRepoMixin(BaseRepoMixin):

@@ -23,8 +23,6 @@ from tarbot_console import ConsoleAwareStreamHandler
 
 load_dotenv()
 
-logger = logging.getLogger("tarveri")
-
 # Faculty code mapping (index 3 of student ID) -> Role Name
 FACULTY_ROLES: Final[dict[str, str]] = {
     "B": "FAFB",
@@ -428,8 +426,6 @@ class Settings:
     admin_role_name: str = "TARVeri Admin"
     logs_dir: str = "logs"
     log_file: str = "tarveri.log"
-    log_max_bytes: int = 2_000_000
-    log_backup_count: int = 5
     log_archive_days: int = 10
     enable_log_rotator: bool = True
     rate_limit_max_attempts: int = 5
@@ -484,18 +480,6 @@ class Settings:
     dlq_max_retries: int = 5
     dlq_purge_days: int = 30
     enable_console: bool = True
-
-    @property
-    def restrict_smtp_usage(self) -> bool:
-        return self.email_restrict_smtp_usage
-
-    @property
-    def database_path(self) -> str:
-        return self.db_path
-
-    @property
-    def rate_limit_requests(self) -> int:
-        return self.rate_limit_max_attempts
 
     @classmethod
     def from_env(cls, validate: bool = True) -> Settings:
@@ -770,12 +754,7 @@ class DailyRotatingFileHandler(logging.Handler):
         self.encoding = encoding
         self.current_date_str: str | None = None
         self._stream: Any = None
-        self._current_file_path: str | None = None
         os.makedirs(self.logs_dir, exist_ok=True)
-
-    @property
-    def current_file_path(self) -> str | None:
-        return self._current_file_path
 
     def _get_date_str(self, record: logging.LogRecord) -> str:
         dt = datetime.fromtimestamp(record.created, tz=self.tz)
@@ -792,7 +771,6 @@ class DailyRotatingFileHandler(logging.Handler):
         file_path = os.path.join(self.logs_dir, f"{self.prefix}-{date_str}.log")
         os.makedirs(self.logs_dir, exist_ok=True)
         self._stream = open(file_path, "a", encoding=self.encoding)
-        self._current_file_path = file_path
         self.current_date_str = date_str
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -834,8 +812,6 @@ class DailyRotatingFileHandler(logging.Handler):
 
 def setup_logger(
     log_file: str = "tarveri.log",
-    max_bytes: int = 2_000_000,
-    backup_count: int = 5,
     tz_name: str | None = None,
     logs_dir: str = "logs",
 ) -> logging.Logger:

@@ -24,15 +24,9 @@ from tarveri.services.update_checker import UpdateCheckerService
 from tarveri.services.uptime_service import UptimeService
 from tarveri.services.verification_service import VerificationService
 from tarveri.views.admin_views import MassRevocationApprovalView
+from tarveri.views.guest_views import is_admin_or_has_role
 
 logger = logging.getLogger("tarveri")
-
-
-def is_admin_or_has_role(interaction: discord.Interaction, admin_role_name: str) -> bool:
-    """Checks for Administrator permission, or a held admin role that also grants Administrator or Manage Server."""
-    from tarveri.views.guest_views import is_admin_or_has_role as _check
-
-    return _check(interaction, admin_role_name)
 
 
 class AdminCog(
@@ -106,7 +100,3 @@ class AdminCog(
 
 
 __all__ = ["AdminCog", "MassRevocationApprovalView", "is_admin_or_has_role"]
-
-
-async def setup(bot: commands.Bot) -> None:
-    pass

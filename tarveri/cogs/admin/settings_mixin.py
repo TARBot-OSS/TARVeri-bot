@@ -154,24 +154,6 @@ class AdminSettingsCommands:
         await interaction.followup.send(f"✅ {desc}", ephemeral=True)
         schedule_ttl_delete(interaction, delay=60.0)
 
-    # Legacy individual helper aliases for direct backwards compatibility
-    async def setwelcomec(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None) -> None:
-        await self.set_channel(interaction, channel_type="welcome", channel=channel)
-
-    async def sethelpc(self, interaction: discord.Interaction, channel: discord.TextChannel | None = None) -> None:
-        await self.set_channel(interaction, channel_type="help", channel=channel)
-
-    async def setreviewchannel(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
-    ) -> None:
-        await self.set_channel(interaction, channel_type="review", channel=channel)
-
-    async def setguestrole(self, interaction: discord.Interaction, role_name: str | None = None) -> None:
-        await self.set_role(interaction, role_type="guest", role_name=role_name)
-
-    async def setadminrole(self, interaction: discord.Interaction, role: discord.Role | None = None) -> None:
-        await self.set_role(interaction, role_type="admin", role=role)
-
     @admin_group.command(
         name="email_verification",
         description="Configure whether student email OTP verification is required in this server.",
@@ -416,9 +398,3 @@ class AdminSettingsCommands:
         except (discord.HTTPException, discord.Forbidden) as e:
             await interaction.followup.send(f"❌ Failed to send gateway panel: {e}", ephemeral=True)
         schedule_ttl_delete(interaction, delay=60.0)
-
-    # Legacy alias
-    async def send_gateway_panel(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
-    ) -> None:
-        await self.panel(interaction, channel=channel)

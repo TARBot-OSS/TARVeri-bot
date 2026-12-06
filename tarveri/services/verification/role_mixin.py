@@ -418,28 +418,6 @@ class RoleManagementMixin(BaseVerificationMixin):
                         logger.warning(f"Could not assign alumni role to {member} in {guild.name}: {e}")
         return assigned_guild_names
 
-    async def find_guest_role(self, guild: discord.Guild, configured_name: str | None = None) -> discord.Role | None:
-        """Finds the guest role in guild matching configured name or regex pattern."""
-
-        def _match_guest_in_list(roles: Sequence[discord.Role]) -> discord.Role | None:
-            if configured_name and configured_name.strip():
-                conf_clean = configured_name.strip().lower()
-                for r in roles:
-                    if getattr(r, "name", "").strip().lower() == conf_clean:
-                        return r
-            matched = []
-            for r in roles:
-                r_name = getattr(r, "name", "").strip()
-                if not r_name:
-                    continue
-                if GUEST_ROLE_PATTERN.search(r_name):
-                    matched.append(r)
-            if matched:
-                return max(matched, key=lambda r: getattr(r, "position", 0))
-            return None
-
-        return await self.role_manager.find_role_in_guild(guild, _match_guest_in_list)
-
     async def get_or_create_guest_role(self, guild: discord.Guild) -> discord.Role | None:
         """Retrieves or atomically creates the Guest(Approved) role for the guild."""
         settings = await self.db.get_guild_settings(guild.id)
@@ -532,14 +510,6 @@ class RoleManagementMixin(BaseVerificationMixin):
 
         return None
 
-    async def find_campus_role(self, guild: discord.Guild, campus_name: str) -> discord.Role | None:
-        """Finds existing campus role in guild cache or live API."""
-        if not guild or not campus_name:
-            return None
-        return await self.role_manager.find_role_in_guild(
-            guild, lambda roles: self._match_campus_role_in_list(roles, campus_name)
-        )
-
     async def get_or_create_campus_role(self, guild: discord.Guild, campus_name: str) -> discord.Role | None:
         """Finds or atomically creates a branch campus role."""
         if not guild or not campus_name:
@@ -601,14 +571,6 @@ class RoleManagementMixin(BaseVerificationMixin):
                 return r
 
         return None
-
-    async def find_study_level_role(self, guild: discord.Guild, level_name: str) -> discord.Role | None:
-        """Finds existing study level role in guild cache or live API."""
-        if not guild or not level_name:
-            return None
-        return await self.role_manager.find_role_in_guild(
-            guild, lambda roles: self._match_study_level_role_in_list(roles, level_name)
-        )
 
     async def get_or_create_study_level_role(self, guild: discord.Guild, level_name: str) -> discord.Role | None:
         """Finds or atomically creates a study level role."""

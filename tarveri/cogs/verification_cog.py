@@ -8,7 +8,7 @@ import asyncio
 import logging
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import discord
 from discord import app_commands
@@ -39,7 +39,6 @@ from tarveri.views.verification_views import (
     AlumniClaimModal,
     AlumniEmailConfirmationView,
     ExpiryAnomalyConfirmView,
-    ExtendExpiryAnomalyConfirmView,
     ExtendExpiryModal,
     FurtherStudyTransitionModal,
     OtpVerificationPromptView,
@@ -48,7 +47,6 @@ from tarveri.views.verification_views import (
     StudentLifecycleResolutionView,
     StudentOtpModal,
     VerificationModal,
-    build_alumni_email_confirm_embed,
     build_expiry_anomaly_embed,
     start_email_otp_flow,
 )
@@ -61,7 +59,6 @@ __all__ = [
     "AlumniClaimModal",
     "AlumniEmailConfirmationView",
     "ExpiryAnomalyConfirmView",
-    "ExtendExpiryAnomalyConfirmView",
     "ExtendExpiryModal",
     "FurtherStudyTransitionModal",
     "OtpVerificationPromptView",
@@ -71,7 +68,6 @@ __all__ = [
     "StudentOtpModal",
     "VerificationCog",
     "VerificationModal",
-    "build_alumni_email_confirm_embed",
     "build_expiry_anomaly_embed",
 ]
 
@@ -864,8 +860,6 @@ class VerificationCog(commands.Cog, name="Verification"):
         card_expiry = details.get("card_expiry_date")
         if not card_expiry:
             return
-
-        from datetime import datetime, timedelta
 
         now_dt = datetime.now(get_configured_tz())
         today_iso = now_dt.strftime("%Y-%m-%d")

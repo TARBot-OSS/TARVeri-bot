@@ -48,7 +48,6 @@ class RandomTagConfigModal(ui.Modal, title="⚙️ Configure Random Tagging"):
     def __init__(self, service: RandomTagService, current_config: dict) -> None:
         super().__init__()
         self.service = service
-        self.current_config = current_config
         self.max_daily.default = str(current_config.get("max_daily_runs", 5))
         self.chance.default = str(current_config.get("chance_denominator", 5))
         min_i = current_config.get("min_interval_minutes", 15)

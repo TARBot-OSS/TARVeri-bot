@@ -569,15 +569,6 @@ class AdminUserCommands:
         await interaction.followup.send(embed=embed, ephemeral=True)
         schedule_ttl_delete(interaction, delay=90.0)
 
-    # Legacy alias
-    async def guest_tickets(
-        self,
-        interaction: discord.Interaction,
-        status: str | None = None,
-        limit: app_commands.Range[int, 1, 20] = 10,
-    ) -> None:
-        await self.tickets(interaction, status=status, limit=limit)
-
     # ==========================================
     # 🔒 14. Manual Ticket Closure
     # ==========================================
@@ -887,14 +878,12 @@ class AdminUserCommands:
 
         clean_id = action_id.strip().upper()
         if action == "approve":
-            success, msg = await self.service.execute_approved_mass_revocation(
+            _, msg = await self.service.execute_approved_mass_revocation(
                 interaction.guild, clean_id, admin=interaction.user
             )
             await interaction.followup.send(msg, ephemeral=True)
         elif action == "reject":
-            success, msg = await self.service.reject_mass_revocation(
-                interaction.guild, clean_id, admin=interaction.user
-            )
+            _, msg = await self.service.reject_mass_revocation(interaction.guild, clean_id, admin=interaction.user)
             await interaction.followup.send(msg, ephemeral=True)
 
         schedule_ttl_delete(interaction, delay=60.0)
