@@ -16,8 +16,6 @@ from typing import Any
 import discord
 
 from tarveri.config import (
-    GUEST_ROLE_COLOR,
-    GUEST_ROLE_PATTERN,
     get_configured_tz,
     now_formatted,
 )
@@ -355,96 +353,15 @@ class GuestService:
         return None
 
     async def find_guest_role(self, guild: discord.Guild, configured_name: str | None = None) -> discord.Role | None:
-        """
-        Thoroughly searches for an existing guest role in a guild across in-memory cache and live API.
-        Dynamically matches configured names, known aliases, and guest/visitor regex patterns.
-        """
-
-        def _match_guest_in_list(roles: Sequence[discord.Role]) -> discord.Role | None:
-            if not roles:
-                return None
-
-            # 1. Check configured guest role name first
-            if configured_name:
-                for r in roles:
-                    if getattr(r, "name", None) == configured_name:
-                        return r
-                conf_clean = configured_name.strip().lower()
-                for r in roles:
-                    if getattr(r, "name", "").strip().lower() == conf_clean:
-                        return r
-
-            # 2. Check dynamic regex pattern (matches "Guest", "Guests", "Visitor", "Visitors", "Guest (Approved)", etc.)
-            matched = []
-            for r in roles:
-                r_name = getattr(r, "name", "").strip()
-                if not r_name:
-                    continue
-                if GUEST_ROLE_PATTERN.search(r_name):
-                    matched.append(r)
-
-            if matched:
-                return max(matched, key=lambda r: getattr(r, "position", 0))
-
-            return None
-
-        return await self.role_manager.find_role_in_guild(guild, _match_guest_in_list)
+        """Searches cache and live API for the configured guest role or a guest/visitor pattern match."""
+        return await self.role_manager.find_role_in_guild(
+            guild, lambda roles: RoleManager.match_guest_role(roles, configured_name)
+        )
 
     async def get_or_create_guest_role(self, guild: discord.Guild) -> discord.Role | None:
-        """
-        Retrieves the guest role for the guild.
-        First checks server configuration in DB, then searches for existing roles matching
-        'Guest(Approved)', 'Guest (Approved)', 'Guest', etc. across cache and live API.
-        Only creates a new 'Guest(Approved)' role if no matching guest role exists.
-        Guarantees idempotency via double-checked locking across concurrent tasks.
-        """
-        settings = await self.db.get_guild_settings(guild.id)
-        configured_name = settings[2].strip() if settings and settings[2] else None
-
-        def _match_guest_in_list(roles: Sequence[discord.Role]) -> discord.Role | None:
-            if not roles:
-                return None
-            if configured_name:
-                for r in roles:
-                    if getattr(r, "name", None) == configured_name:
-                        return r
-                conf_clean = configured_name.strip().lower()
-                for r in roles:
-                    if getattr(r, "name", "").strip().lower() == conf_clean:
-                        return r
-
-            matched = []
-            for r in roles:
-                r_name = getattr(r, "name", "").strip()
-                if not r_name:
-                    continue
-                if GUEST_ROLE_PATTERN.search(r_name):
-                    matched.append(r)
-
-            if matched:
-                return max(matched, key=lambda r: getattr(r, "position", 0))
-            return None
-
-        role_name_to_create = configured_name or "Guest(Approved)"
-        permissions = discord.Permissions(
-            view_channel=True,
-            send_messages=True,
-            read_message_history=True,
-            attach_files=True,
-            embed_links=True,
-            add_reactions=True,
-            use_external_emojis=True,
-            connect=True,
-            speak=True,
-            use_voice_activation=True,
-        )
-        return await self.role_manager.get_or_create_role(
-            guild,
-            role_name=role_name_to_create,
-            matcher=_match_guest_in_list,
-            colour=GUEST_ROLE_COLOR,
-            permissions=permissions,
-            reason="TARVeri: Auto-created Guest(Approved) role for verified guests",
+        """Finds the guest role (configured name, then pattern); creates Guest(Approved) only if none exists."""
+        return await self.role_manager.get_or_create_guest_role(
+            guild, "TARVeri: Auto-created Guest(Approved) role for verified guests"
         )
 
     async def get_admin_role_or_fallback(self, guild: discord.Guild) -> discord.Role | None:

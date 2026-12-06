@@ -23,8 +23,6 @@ from tarveri.config import (
     FACULTY_ALIASES,
     FACULTY_COLORS,
     FACULTY_ROLE_NAMES,
-    GUEST_ROLE_COLOR,
-    GUEST_ROLE_PATTERN,
     ROLE_QUALIFIER_PATTERN,
     SRC_ROLE_NAMES,
     SRC_ROLES,
@@ -420,78 +418,37 @@ class RoleManagementMixin(BaseVerificationMixin):
 
     async def get_or_create_guest_role(self, guild: discord.Guild) -> discord.Role | None:
         """Retrieves or atomically creates the Guest(Approved) role for the guild."""
-        settings = await self.db.get_guild_settings(guild.id)
-        configured_name = settings[2].strip() if settings and settings[2] else None
+        return await self.role_manager.get_or_create_guest_role(guild, "TARVeri: Auto-created Guest(Approved) role")
 
-        def _match_guest_in_list(roles: Sequence[discord.Role]) -> discord.Role | None:
-            if configured_name and configured_name.strip():
-                conf_clean = configured_name.strip().lower()
-                for r in roles:
-                    if getattr(r, "name", "").strip().lower() == conf_clean:
-                        return r
-            matched = []
-            for r in roles:
-                r_name = getattr(r, "name", "").strip()
-                if not r_name:
-                    continue
-                if GUEST_ROLE_PATTERN.search(r_name):
-                    matched.append(r)
-            if matched:
-                return max(matched, key=lambda r: getattr(r, "position", 0))
-            return None
-
-        role_name_to_create = configured_name or "Guest(Approved)"
-        permissions = discord.Permissions(
-            view_channel=True,
-            send_messages=True,
-            read_message_history=True,
-            attach_files=True,
-            embed_links=True,
-            add_reactions=True,
-            use_external_emojis=True,
-            connect=True,
-            speak=True,
-            use_voice_activation=True,
-        )
-        return await self.role_manager.get_or_create_role(
-            guild,
-            role_name=role_name_to_create,
-            matcher=_match_guest_in_list,
-            colour=GUEST_ROLE_COLOR,
-            permissions=permissions,
-            reason="TARVeri: Auto-created Guest(Approved) role",
-        )
-
-    @classmethod
-    def _match_campus_role_in_list(cls, roles: Sequence[discord.Role], target_name: str) -> discord.Role | None:
-        """Dynamic matcher to find an existing branch campus role in a list of roles."""
+    @staticmethod
+    def _match_named_role_in_list(
+        roles: Sequence[discord.Role],
+        target_name: str,
+        aliases: list[str],
+        own_names: Sequence[str],
+        other_names: Sequence[str],
+    ) -> discord.Role | None:
+        """Tiered matcher: exact, then case-insensitive, aliases, alnum; skips qualified and other-category roles."""
         if not roles or not target_name:
             return None
 
         target_upper = target_name.strip().upper()
         target_alnum = re.sub(r"[^A-Za-z0-9]", "", target_upper)
-        aliases = CAMPUS_ALIASES.get(target_name, [target_name])
 
         # Tier 1: Exact match
         for r in roles:
             if getattr(r, "name", None) == target_name:
                 return r
 
-        def _is_safe_campus_role(r_name: Any) -> bool:
+        other_upper = {n.upper() for n in other_names}
+
+        def _is_safe(r_name: Any) -> bool:
             r_str = str(r_name or "")
             if ROLE_QUALIFIER_PATTERN.search(r_str):
                 return False
-            r_upper = r_str.strip().upper()
-            if target_name in CAMPUS_ROLE_NAMES:
-                if any(r_upper == fac.upper() for fac in FACULTY_ROLE_NAMES):
-                    return False
-                if any(r_upper == lvl.upper() for lvl in STUDY_LEVEL_ROLE_NAMES):
-                    return False
-                if r_upper == ALUMNI_ROLE_NAME.upper():
-                    return False
-            return True
+            return target_name not in own_names or r_str.strip().upper() not in other_upper
 
-        safe_roles = [r for r in roles if _is_safe_campus_role(getattr(r, "name", ""))]
+        safe_roles = [r for r in roles if _is_safe(getattr(r, "name", ""))]
 
         for r in safe_roles:
             if getattr(r, "name", "").strip().upper() == target_upper:
@@ -509,6 +466,17 @@ class RoleManagementMixin(BaseVerificationMixin):
                 return r
 
         return None
+
+    @classmethod
+    def _match_campus_role_in_list(cls, roles: Sequence[discord.Role], target_name: str) -> discord.Role | None:
+        """Dynamic matcher to find an existing branch campus role in a list of roles."""
+        return cls._match_named_role_in_list(
+            roles,
+            target_name,
+            CAMPUS_ALIASES.get(target_name, [target_name]),
+            CAMPUS_ROLE_NAMES,
+            (*FACULTY_ROLE_NAMES, *STUDY_LEVEL_ROLE_NAMES, ALUMNI_ROLE_NAME),
+        )
 
     async def get_or_create_campus_role(self, guild: discord.Guild, campus_name: str) -> discord.Role | None:
         """Finds or atomically creates a branch campus role."""
@@ -527,50 +495,13 @@ class RoleManagementMixin(BaseVerificationMixin):
     @classmethod
     def _match_study_level_role_in_list(cls, roles: Sequence[discord.Role], target_name: str) -> discord.Role | None:
         """Dynamic matcher to find an existing study level role in a list of roles."""
-        if not roles or not target_name:
-            return None
-
-        target_upper = target_name.strip().upper()
-        target_alnum = re.sub(r"[^A-Za-z0-9]", "", target_upper)
-        aliases = STUDY_LEVEL_ALIASES.get(target_name, [target_name])
-
-        # Tier 1: Exact match
-        for r in roles:
-            if getattr(r, "name", None) == target_name:
-                return r
-
-        def _is_safe_level_role(r_name: Any) -> bool:
-            r_str = str(r_name or "")
-            if ROLE_QUALIFIER_PATTERN.search(r_str):
-                return False
-            r_upper = r_str.strip().upper()
-            if target_name in STUDY_LEVEL_ROLE_NAMES:
-                if any(r_upper == fac.upper() for fac in FACULTY_ROLE_NAMES):
-                    return False
-                if any(r_upper == c.upper() for c in CAMPUS_ROLE_NAMES):
-                    return False
-                if r_upper == ALUMNI_ROLE_NAME.upper():
-                    return False
-            return True
-
-        safe_roles = [r for r in roles if _is_safe_level_role(getattr(r, "name", ""))]
-
-        for r in safe_roles:
-            if getattr(r, "name", "").strip().upper() == target_upper:
-                return r
-
-        for alias in aliases:
-            alias_upper = alias.strip().upper()
-            for r in safe_roles:
-                if getattr(r, "name", "").strip().upper() == alias_upper:
-                    return r
-
-        for r in safe_roles:
-            r_alnum = re.sub(r"[^A-Za-z0-9]", "", getattr(r, "name", "").upper())
-            if r_alnum == target_alnum and r_alnum:
-                return r
-
-        return None
+        return cls._match_named_role_in_list(
+            roles,
+            target_name,
+            STUDY_LEVEL_ALIASES.get(target_name, [target_name]),
+            STUDY_LEVEL_ROLE_NAMES,
+            (*FACULTY_ROLE_NAMES, *CAMPUS_ROLE_NAMES, ALUMNI_ROLE_NAME),
+        )
 
     async def get_or_create_study_level_role(self, guild: discord.Guild, level_name: str) -> discord.Role | None:
         """Finds or atomically creates a study level role."""
@@ -591,12 +522,16 @@ class RoleManagementMixin(BaseVerificationMixin):
         """True if any role is a faculty, campus, study level, or alumni role."""
         if not isinstance(roles, (list, tuple)):
             return False
-        return any(
+        return any(cls._is_student_role(r) for r in roles)
+
+    @classmethod
+    def _is_student_role(cls, r: discord.Role) -> bool:
+        """True if the role is a faculty, campus, study level, or alumni role."""
+        return (
             any(cls._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
             or any(cls._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
             or any(cls._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
             or cls._match_alumni_role_in_list([r]) is not None
-            for r in roles
         )
 
     async def _assign_role_in_guild(

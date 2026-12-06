@@ -196,14 +196,19 @@ async def test_admin_unverify_idempotent_multiple_runs(db):
     """Admin unverify can be run repeatedly without error on any state."""
 
     bot = MagicMock()
-    service = MagicMock()
+    rate_limiter = RateLimiter(max_attempts=3, window_seconds=60)
+    service = VerificationService(bot, db, "secret", rate_limiter)
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[])
     service.get_or_fetch_member = AsyncMock(return_value=None)
-    rate_limiter = RateLimiter(max_attempts=3, window_seconds=60)
     cog = AdminCog(bot, db, service, rate_limiter, admin_role_name="TARVeri Admin")
 
     guild = MagicMock(spec=discord.Guild)
     guild.name = "Campus Guild"
+    bot_top = MagicMock(spec=discord.Role)
+    bot_top.position = 10
+    guild.me = MagicMock(spec=discord.Member)
+    guild.me.guild_permissions.manage_roles = True
+    guild.me.top_role = bot_top
     admin_user = MagicMock(spec=discord.Member)
     admin_user.guild_permissions.administrator = True
 
@@ -226,6 +231,7 @@ async def test_admin_unverify_idempotent_multiple_runs(db):
     member = MagicMock(spec=discord.Member)
     faculty_role = MagicMock(spec=discord.Role)
     faculty_role.name = "FOCS"
+    faculty_role.position = 5
     member.roles = [faculty_role]
     member.remove_roles = AsyncMock()
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[guild])
@@ -235,6 +241,7 @@ async def test_admin_unverify_idempotent_multiple_runs(db):
     interaction.followup.send.reset_mock()
     await cog.unverify.callback(cog, interaction, user=target_user)
     assert "Successfully unverified" in interaction.followup.send.call_args[0][0]
+    member.remove_roles.assert_awaited_once()
     assert await db.get_verification_by_user(target_user.id) is None
 
     # 3rd call immediately after (idempotent repeat on cleared user)

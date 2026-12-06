@@ -127,12 +127,7 @@ class ReconciliationMixin(BaseVerificationMixin):
                 key = id(r)
             cached = student_role_cache.get(key)
             if cached is None:
-                cached = (
-                    any(self._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                    or any(self._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                    or any(self._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES)
-                    or self._match_alumni_role_in_list([r]) is not None
-                )
+                cached = self._is_student_role(r)
                 student_role_cache[key] = cached
             return cached
 

@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from tarveri.config import GUEST_ROLE_COLOR, GUEST_ROLE_PATTERN
+
 if TYPE_CHECKING:
     from tarveri.database import Database
 
@@ -132,3 +134,46 @@ class RoleManager:
                     guild=guild,
                 )
                 return None
+
+    @staticmethod
+    def match_guest_role(roles: Sequence[discord.Role], configured_name: str | None) -> discord.Role | None:
+        """Configured guest role name first (exact, then case-insensitive), else highest guest/visitor pattern match."""
+        if not roles:
+            return None
+        if configured_name:
+            for r in roles:
+                if getattr(r, "name", None) == configured_name:
+                    return r
+            conf_clean = configured_name.strip().lower()
+            for r in roles:
+                if getattr(r, "name", "").strip().lower() == conf_clean:
+                    return r
+        matched = [r for r in roles if GUEST_ROLE_PATTERN.search(getattr(r, "name", "").strip())]
+        if matched:
+            return max(matched, key=lambda r: getattr(r, "position", 0))
+        return None
+
+    async def get_or_create_guest_role(self, guild: discord.Guild, reason: str) -> discord.Role | None:
+        """Finds the configured or pattern-matched guest role; creates Guest(Approved) only if none exists."""
+        settings = await self.db.get_guild_settings(guild.id)
+        configured_name = settings[2].strip() if settings and settings[2] else None
+        permissions = discord.Permissions(
+            view_channel=True,
+            send_messages=True,
+            read_message_history=True,
+            attach_files=True,
+            embed_links=True,
+            add_reactions=True,
+            use_external_emojis=True,
+            connect=True,
+            speak=True,
+            use_voice_activation=True,
+        )
+        return await self.get_or_create_role(
+            guild,
+            role_name=configured_name or "Guest(Approved)",
+            matcher=lambda roles: self.match_guest_role(roles, configured_name),
+            colour=GUEST_ROLE_COLOR,
+            permissions=permissions,
+            reason=reason,
+        )

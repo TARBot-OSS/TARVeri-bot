@@ -15,10 +15,7 @@ from tarveri.cogs.admin.groups import admin_group
 from tarveri.cogs.admin_dashboard import AdminDashboardView
 from tarveri.cogs.admin_dashboard_modals import NOT_IN_GUILD_MSG
 from tarveri.config import (
-    CAMPUS_ROLE_NAMES,
     CAMPUS_ROLES,
-    FACULTY_ROLE_NAMES,
-    STUDY_LEVEL_ROLE_NAMES,
     STUDY_LEVEL_ROLES,
     get_configured_tz,
     resolve_campus_role,
@@ -91,94 +88,18 @@ class AdminUserCommands:
             schedule_ttl_delete(interaction, delay=60.0)
             return
 
-        unverify_fn = getattr(self.service, "unverify_member", None)
-        if callable(unverify_fn) and (
-            inspect.iscoroutinefunction(unverify_fn)
-            or getattr(type(unverify_fn), "__name__", "") in ("AsyncMock", "AsyncMockMixin")
-            or getattr(type(self.service), "__name__", "") not in ("MagicMock", "Mock")
-        ):
-            res = await self.service.unverify_member(
-                user_id=user.id,
-                admin=interaction.user,
-                current_guild=interaction.guild,
-                reason=reason or "No reason provided",
-            )
-            if not res.get("success"):
-                await interaction.followup.send(f"❌ {user.mention} is not verified.", ephemeral=True)
-                schedule_ttl_delete(interaction, delay=60.0)
-                return
-
-            roles_removed_servers = res.get("roles_removed", [])
-            report = f"✅ **Successfully unverified {user.mention} (ID: `{user.id}`).**\n"
-            if reason:
-                report += f"• **Reason:** *{reason}*\n"
-            if roles_removed_servers:
-                report += f"• **Roles removed in {len(roles_removed_servers)} server(s):** {', '.join(roles_removed_servers)}\n"
-            else:
-                report += "• **Roles removed:** None (member not found or had no roles)\n"
-            report += "• **Rate Limiter:** Reset successfully. The user may now verify a new ID."
-
-            await interaction.followup.send(report, ephemeral=True)
-            schedule_ttl_delete(interaction, delay=60.0)
-            return
-
-        verif = await self.db.get_verification_by_user(user.id)
-        if not verif:
+        res = await self.service.unverify_member(
+            user_id=user.id,
+            admin=interaction.user,
+            current_guild=interaction.guild,
+            reason=reason or "No reason provided",
+        )
+        if not res.get("success"):
             await interaction.followup.send(f"❌ {user.mention} is not verified.", ephemeral=True)
             schedule_ttl_delete(interaction, delay=60.0)
             return
 
-        mutual_guilds = await self.service.get_mutual_guilds_for_user(user.id)
-        roles_removed_servers = []
-
-        for guild in mutual_guilds:
-            member = await self.service.get_or_fetch_member(guild, user.id)
-            if not member:
-                continue
-
-            roles_to_remove = [
-                r
-                for r in getattr(member, "roles", [])
-                if any(self.service._match_faculty_role_in_list([r], fac) is not None for fac in FACULTY_ROLE_NAMES)
-                or any(self.service._match_campus_role_in_list([r], camp) is not None for camp in CAMPUS_ROLE_NAMES)
-                or any(
-                    self.service._match_study_level_role_in_list([r], lvl) is not None for lvl in STUDY_LEVEL_ROLE_NAMES
-                )
-                or self.service._match_alumni_role_in_list([r]) is not None
-            ]
-
-            me = getattr(guild, "me", None)
-            can_manage = (
-                getattr(me.guild_permissions, "manage_roles", False)
-                if me and hasattr(me, "guild_permissions")
-                else False
-            )
-            bot_top = getattr(me, "top_role", None)
-            bot_pos = getattr(bot_top, "position", 0) if bot_top else 0
-
-            for role in roles_to_remove:
-                role_pos = getattr(role, "position", 0)
-                if can_manage and isinstance(bot_pos, int) and isinstance(role_pos, int) and role_pos < bot_pos:
-                    try:
-                        await member.remove_roles(
-                            role,
-                            reason=f"TARVeri: Verification unlinked by admin {interaction.user}. Reason: {reason or 'None'}",
-                        )
-                        roles_removed_servers.append(f"{guild.name} ({role.name})")
-                    except discord.HTTPException as e:
-                        logger.warning(f"Could not remove role {role.name} from {member} in {guild.name}: {e}")
-
-        await self.db.delete_verification(user.id)
-        self.rate_limiter.reset(user.id)
-
-        await self.db.log(
-            "WARNING",
-            "MEMBER_UNVERIFIED",
-            f"Admin {interaction.user} unverified member {user} (ID: {user.id}). Reason: {reason or 'No reason provided'}",
-            guild=interaction.guild,
-            user_id=user.id,
-        )
-
+        roles_removed_servers = res.get("roles_removed", [])
         report = f"✅ **Successfully unverified {user.mention} (ID: `{user.id}`).**\n"
         if reason:
             report += f"• **Reason:** *{reason}*\n"

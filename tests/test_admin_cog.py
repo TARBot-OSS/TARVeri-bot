@@ -246,11 +246,10 @@ async def test_admin_commands_permission_denied(db):
 async def test_admin_unverify_lifecycle(db):
 
     bot = MagicMock()
-    service = MagicMock()
+    rate_limiter = MagicMock()
+    service = VerificationService(bot, db, "secret", rate_limiter)
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[])
     service.get_or_fetch_member = AsyncMock(return_value=None)
-    service._match_faculty_role_in_list = MagicMock(return_value=None)
-    rate_limiter = MagicMock()
     cog = AdminCog(bot, db, service, rate_limiter, admin_role_name="TARVeri Admin")
 
     guild = MagicMock(spec=discord.Guild)
@@ -293,7 +292,6 @@ async def test_admin_unverify_lifecycle(db):
 
     service.get_mutual_guilds_for_user = AsyncMock(return_value=[guild])
     service.get_or_fetch_member = AsyncMock(return_value=member)
-    service._match_faculty_role_in_list = MagicMock(return_value=faculty_role)
 
     interaction.followup.send.reset_mock()
     await cog.unverify.callback(cog, interaction, user=target_user, reason="Graduated")
