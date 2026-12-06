@@ -439,25 +439,7 @@ class DashboardActionsMixin:
             await interaction.response.send_message("❌ Current channel is not a text channel.", ephemeral=True)
             return
 
-        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
-
-        guest_service = getattr(self.cog.bot, "guest_service", None)
-        if not guest_service:
-            from tarveri.services.guest_service import GuestService
-
-            guest_service = GuestService(
-                bot=self.cog.bot,
-                db=self.cog.db,
-                rate_limiter=self.cog.rate_limiter,
-                admin_role_name=self.cog.admin_role_name,
-            )
-
-        email_required = (
-            await self.cog.db.is_guild_email_verification_enabled(interaction.guild.id) if interaction.guild else False
-        )
-        guild_name = interaction.guild.name if interaction.guild else "the Server"
-        embed = build_gateway_panel_embed(guild_name=guild_name, require_email=email_required)
-        gateway_view = VerificationGatewayView(self.cog.service, guest_service)
+        embed, gateway_view = await self.cog._build_gateway_panel(interaction.guild)
         await target_ch.send(embed=embed, view=gateway_view)
 
         await interaction.response.send_message(

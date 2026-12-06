@@ -98,5 +98,25 @@ class AdminCog(
         except discord.HTTPException:
             return False
 
+    def _get_guest_service(self) -> GuestService:
+        """Prefers the bot-wide guest service (single RoleManager); builds one only when none is wired."""
+        return (
+            self.guest_service
+            or getattr(self.bot, "guest_service", None)
+            or GuestService(
+                bot=self.bot, db=self.db, rate_limiter=self.rate_limiter, admin_role_name=self.admin_role_name
+            )
+        )
+
+    async def _build_gateway_panel(self, guild: discord.Guild | None) -> tuple[discord.Embed, discord.ui.View]:
+        """Builds the verification gateway panel embed and its persistent view for a guild."""
+        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
+
+        email_required = await self.db.is_guild_email_verification_enabled(guild.id) if guild else False
+        embed = build_gateway_panel_embed(
+            guild_name=guild.name if guild else "the Server", require_email=email_required
+        )
+        return embed, VerificationGatewayView(self.service, self._get_guest_service())
+
 
 __all__ = ["AdminCog", "MassRevocationApprovalView", "is_admin_or_has_role"]

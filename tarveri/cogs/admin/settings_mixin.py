@@ -370,26 +370,7 @@ class AdminSettingsCommands:
 
         await interaction.response.defer(ephemeral=True)
 
-        from tarveri.cogs.guest_cog import VerificationGatewayView, build_gateway_panel_embed
-
-        guest_service = getattr(self.bot, "guest_service", None)
-        if not guest_service:
-            from tarveri.services.guest_service import GuestService
-
-            guest_service = GuestService(
-                bot=self.bot,
-                db=self.db,
-                rate_limiter=self.rate_limiter,
-                admin_role_name=self.admin_role_name,
-            )
-
-        email_required = (
-            await self.db.is_guild_email_verification_enabled(interaction.guild.id) if interaction.guild else False
-        )
-        guild_name = interaction.guild.name if interaction.guild else "the Server"
-        embed = build_gateway_panel_embed(guild_name=guild_name, require_email=email_required)
-
-        view = VerificationGatewayView(self.service, guest_service)
+        embed, view = await self._build_gateway_panel(interaction.guild)
         try:
             await target_ch.send(embed=embed, view=view)
             await interaction.followup.send(
