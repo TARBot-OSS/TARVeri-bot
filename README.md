@@ -140,7 +140,7 @@ class node_watchdog,node_uptime,node_outage,node_litestream,node_systemd,node_up
 ## 🚀 Quick Setup
 
 ### 1. Prerequisites
-* Python 3.10+
+* [uv](https://docs.astral.sh/uv/) (recommended) or Python 3.11–3.13
 * Discord Bot Token with **Server Members Intent** and **Message Content Intent** enabled in [Discord Developer Portal](https://discord.com/developers/applications).
 * Bot role placed above all managed student/faculty roles in Discord's role hierarchy.
 
@@ -148,8 +148,7 @@ class node_watchdog,node_uptime,node_outage,node_litestream,node_systemd,node_up
 ```bash
 git clone https://github.com/TARBot-OSS/TARVeri-bot.git
 cd TARVeri-bot
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+uv sync
 cp .env.example .env
 ```
 
@@ -162,7 +161,7 @@ TARVERI_TIMEZONE="Asia/Kuala_Lumpur"
 
 ### 3. Run
 ```bash
-python tarveri_bot.py
+uv run python tarveri_bot.py
 ```
 
 ### 4. Background Service (Optional)
@@ -208,17 +207,17 @@ For full architectural breakdowns, security models, and operational runbooks, ex
 
 ## 🧪 Testing & Code Quality
 
-TARVeri includes a comprehensive, zero-warning automated test suite comprising **272 unit and integration tests** across 25 dedicated test suites:
+TARVeri includes a comprehensive, zero-warning automated test suite comprising **461 unit and integration tests**:
 
 ```bash
 # Run the complete test suite:
-.venv/bin/pytest -v
+uv run pytest -v
 
 # Run code quality linting:
-.venv/bin/ruff check .
+uv run ruff check .
 
 # Check code formatting:
-.venv/bin/ruff format --check .
+uv run ruff format --check .
 ```
 
 ---

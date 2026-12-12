@@ -1,3 +1,30 @@
+[project]
+name = "tarveri"
+version = "2.8.0"
+description = "Discord student and guest verification bot for TARUMT"
+readme = "README.md"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "discord.py>=2.4",
+    "aiosqlite>=0.20",
+    "python-dotenv>=1.0",
+    "Pillow>=10.0",
+    "cryptography>=42.0",
+    "aiosmtplib>=5.0",
+    "sentry-sdk>=2.0",
+    "tarbot-console @ git+https://github.com/TARBot-OSS/tarbot-console.git@v0.3.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.8.0",
+]
+
+[tool.uv]
+package = false
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"
