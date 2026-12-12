@@ -1303,3 +1303,159 @@ async def test_alumni_verify_button_does_not_claim_success_when_email_mandated(t
         assert "view" not in interaction.followup.send.call_args.kwargs
     finally:
         await db.close()
+
+
+async def test_dm_gateway_button_marks_email_required_when_mutual_guild_mandates_it(db):
+    from tarveri.views.guest_views import VerificationGatewayView
+
+    settings = Settings(
+        bot_token="fake_token",
+        id_hash_secret="fake_secret_12345",
+        enable_email_verification=True,
+        email_restrict_smtp_usage=True,
+        email_encryption_key=Fernet.generate_key().decode(),
+    )
+    email_svc = EmailService(settings, db=db, mock_smtp=True)
+    service = VerificationService(
+        bot=MagicMock(),
+        db=db,
+        secret="fake_secret_12345",
+        rate_limiter=RateLimiter(max_attempts=5, window_seconds=60),
+        settings=settings,
+        email_service=email_svc,
+    )
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 7701
+    guild.name = "TARUMT IGS Rebirth"
+    await db.set_guild_email_verification(guild.id, True)
+
+    user = MagicMock(spec=discord.User)
+    user.id = 77001
+
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = None  # DM interaction
+    interaction.user = user
+    interaction.response = MagicMock()
+    interaction.response.send_modal = AsyncMock()
+
+    view = VerificationGatewayView(service, MagicMock())
+    with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+        await view.verify_student.callback(interaction)
+
+    interaction.response.send_modal.assert_awaited_once()
+    sent_modal = interaction.response.send_modal.call_args.args[0]
+    assert sent_modal.require_email is True
+    assert sent_modal.student_email.required is True
+
+
+async def test_dm_student_verification_modal_triggers_otp_when_mutual_guild_mandates_email(db):
+    from tarveri.views.guest_views import StudentVerificationModal
+
+    settings = Settings(
+        bot_token="fake_token",
+        id_hash_secret="fake_secret_12345",
+        enable_email_verification=True,
+        email_restrict_smtp_usage=True,
+        email_encryption_key=Fernet.generate_key().decode(),
+    )
+    email_svc = EmailService(settings, db=db, mock_smtp=True)
+    service = VerificationService(
+        bot=MagicMock(),
+        db=db,
+        secret="fake_secret_12345",
+        rate_limiter=RateLimiter(max_attempts=5, window_seconds=60),
+        settings=settings,
+        email_service=email_svc,
+    )
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 7702
+    guild.name = "TARUMT IGS Rebirth"
+    await db.set_guild_email_verification(guild.id, True)
+
+    user = MagicMock(spec=discord.User)
+    user.id = 77002
+
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = None  # DM interaction
+    interaction.user = user
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+
+    yy = str(datetime.now().year % 100).zfill(2)
+    modal = StudentVerificationModal(service, require_email=False)
+    modal.student_id._value = f"{yy}WKR16193"
+    modal.student_email._value = f"student-wk{yy}@student.tarc.edu.my"
+    modal.card_expiry._value = ""
+
+    with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+        await modal.on_submit(interaction)
+
+    assert email_svc.get_pending_otp(user.id) is not None
+    interaction.followup.send.assert_awaited_once()
+    embed = interaction.followup.send.call_args.kwargs.get("embed")
+    assert embed is not None
+    assert "Verification Code Sent" in embed.title
+
+
+async def test_dm_verify_slash_triggers_otp_when_mutual_guild_mandates_email(db):
+    from tarveri.cogs.verification_cog import VerificationCog
+
+    settings = Settings(
+        bot_token="fake_token",
+        id_hash_secret="fake_secret_12345",
+        enable_email_verification=True,
+        email_restrict_smtp_usage=True,
+        email_encryption_key=Fernet.generate_key().decode(),
+    )
+    email_svc = EmailService(settings, db=db, mock_smtp=True)
+    service = VerificationService(
+        bot=MagicMock(),
+        db=db,
+        secret="fake_secret_12345",
+        rate_limiter=RateLimiter(max_attempts=5, window_seconds=60),
+        settings=settings,
+        email_service=email_svc,
+    )
+    cog = VerificationCog(
+        bot=MagicMock(),
+        db=db,
+        service=service,
+        rate_limiter=service.rate_limiter,
+        settings=settings,
+        email_service=email_svc,
+    )
+
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = 7703
+    guild.name = "TARUMT IGS Rebirth"
+    await db.set_guild_email_verification(guild.id, True)
+
+    user = MagicMock(spec=discord.User)
+    user.id = 77003
+
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = None  # DM interaction
+    interaction.user = user
+    interaction.response = MagicMock()
+    interaction.response.defer = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+
+    yy = str(datetime.now().year % 100).zfill(2)
+    with patch.object(service, "get_mutual_guilds_for_user", AsyncMock(return_value=[guild])):
+        await cog.verify_slash.callback(
+            cog,
+            interaction,
+            student_id=f"{yy}WKR16193",
+            email=f"student-wk{yy}@student.tarc.edu.my",
+        )
+
+    assert email_svc.get_pending_otp(user.id) is not None
+    interaction.followup.send.assert_awaited_once()
+    embed = interaction.followup.send.call_args.kwargs.get("embed")
+    assert embed is not None
+    assert "Verification Code Sent" in embed.title
