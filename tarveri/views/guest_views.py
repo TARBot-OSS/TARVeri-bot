@@ -17,7 +17,10 @@ import discord
 from tarveri.services.guest_service import GuestService
 from tarveri.services.verification_service import VerificationService
 from tarveri.utils import format_ticket_seq, schedule_ttl_delete
-from tarveri.views.verification_views import VerificationModal
+from tarveri.views.verification_views import (
+    VerificationModal,
+    is_email_verification_required_for_interaction,
+)
 
 logger = logging.getLogger("tarveri")
 
@@ -661,10 +664,10 @@ class VerificationGatewayView(discord.ui.View):
         custom_id="tarveri:gateway:student",
     )
     async def verify_student(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
-        email_required = False
         db = getattr(self.verification_service, "db", None)
-        if interaction.guild and db:
-            email_required = await db.is_guild_email_verification_enabled(interaction.guild.id)
+        email_required = await is_email_verification_required_for_interaction(
+            self.verification_service, db, interaction
+        )
         modal = StudentVerificationModal(self.verification_service, require_email=email_required)
         await interaction.response.send_modal(modal)
 

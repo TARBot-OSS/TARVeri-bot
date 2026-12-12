@@ -4,6 +4,7 @@ Discord UI Modals and Views for Student Verification and Academic Lifecycle Mana
 
 from __future__ import annotations
 
+import inspect
 import logging
 import time
 from datetime import datetime
@@ -820,12 +821,11 @@ class VerificationModal(discord.ui.Modal, title="🎓 TARUMT Student Verificatio
                 schedule_ttl_delete(interaction, delay=180.0)
                 return
 
-        # Check if email is required (per-guild policy or modal param)
-        guild_id = interaction.guild.id if interaction.guild else None
+        # Check if email is required (per-guild policy, DM mutual-guild policy, or modal param)
         db = getattr(self.service, "db", None)
         guild_email_required = self.require_email
-        if not guild_email_required and guild_id and db:
-            guild_email_required = await db.is_guild_email_verification_enabled(guild_id)
+        if not guild_email_required:
+            guild_email_required = await is_email_verification_required_for_interaction(self.service, db, interaction)
 
         is_email_active = bool(self.email_service and getattr(self.email_service, "is_enabled", False) is True)
         restrict_smtp = bool(
@@ -1058,6 +1058,39 @@ async def dispatch_otp_prompt(
     view = OtpVerificationPromptView(service, email_service)
     await interaction.followup.send(embed=embed, view=view, ephemeral=True)
     schedule_ttl_delete(interaction, delay=float(email_service.settings.email_otp_ttl_seconds))
+
+
+async def is_email_verification_required_for_interaction(
+    service: Any,
+    db: Any,
+    interaction: discord.Interaction,
+) -> bool:
+    """True when the interaction's guild — or, in DMs, any mutual guild of the user — mandates email OTP."""
+    if not db:
+        return False
+    guild = getattr(interaction, "guild", None)
+    if guild and isinstance(getattr(guild, "id", None), int):
+        return bool(await db.is_guild_email_verification_enabled(guild.id))
+    user = getattr(interaction, "user", None)
+    user_id = getattr(user, "id", None)
+    if not service or not isinstance(user_id, int):
+        return False
+    get_mutual = getattr(service, "get_mutual_guilds_for_user", None)
+    if not callable(get_mutual):
+        return False
+    try:
+        res = get_mutual(user_id)
+        mutual_guilds = await res if inspect.isawaitable(res) else res
+    except Exception as exc:
+        logger.debug("Failed resolving mutual guilds for DM email policy check: %s", exc)
+        return False
+    if not isinstance(mutual_guilds, (list, tuple, set)):
+        return False
+    for mutual_guild in mutual_guilds:
+        gid = getattr(mutual_guild, "id", None)
+        if isinstance(gid, int) and await db.is_guild_email_verification_enabled(gid):
+            return True
+    return False
 
 
 async def start_email_otp_flow(

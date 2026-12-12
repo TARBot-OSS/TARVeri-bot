@@ -49,6 +49,7 @@ from tarveri.views.verification_views import (
     VerificationModal,
     _maybe_lifecycle_view,
     build_expiry_anomaly_embed,
+    is_email_verification_required_for_interaction,
     start_email_otp_flow,
 )
 
@@ -156,9 +157,9 @@ class VerificationCog(commands.Cog, name="Verification"):
             restrict_smtp = bool(
                 self.email_service and getattr(self.email_service.settings, "email_restrict_smtp_usage", True) is True
             )
-            guild_email_required = False
-            if interaction.guild and self.db:
-                guild_email_required = await self.db.is_guild_email_verification_enabled(interaction.guild.id)
+            guild_email_required = await is_email_verification_required_for_interaction(
+                self.service, self.db, interaction
+            )
 
             if is_email_active and guild_email_required and not raw_email:
                 # Guild mandates email verification; open prefilled modal prompting for email
@@ -237,9 +238,7 @@ class VerificationCog(commands.Cog, name="Verification"):
                 schedule_ttl_delete(interaction, delay=60.0)
                 return
 
-        guild_email_required = False
-        if interaction.guild and self.db:
-            guild_email_required = await self.db.is_guild_email_verification_enabled(interaction.guild.id)
+        guild_email_required = await is_email_verification_required_for_interaction(self.service, self.db, interaction)
 
         # Open the interactive modal dialog
         await interaction.response.send_modal(
