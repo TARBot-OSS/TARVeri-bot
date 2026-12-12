@@ -11,6 +11,7 @@ Type=simple
 # For user mode (~/.config/systemd/user): Omit User= and use %h for home directory
 User=username
 WorkingDirectory=/path/to/TARVeri-bot
+# Using uv (recommended): ExecStart=/home/username/.local/bin/uv run --frozen python /path/to/TARVeri-bot/tarveri_bot.py
 ExecStart=/path/to/TARVeri-bot/.venv/bin/python /path/to/TARVeri-bot/tarveri_bot.py
 Restart=always
 RestartSec=5

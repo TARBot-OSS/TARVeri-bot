@@ -87,14 +87,30 @@ echo "==========================================================================
 echo " 🛠️  TARVeri Universal Service Configuration Generator"
 echo "=============================================================================="
 
-# 1. Detect Python executable
+# 1. Detect runtime command (prefer `uv run`, fallback to .venv/bin/python or python3)
+UV_BIN=""
+if command -v uv >/dev/null 2>&1; then
+    UV_BIN="$(command -v uv)"
+elif [ -x "${HOME}/.local/bin/uv" ]; then
+    UV_BIN="${HOME}/.local/bin/uv"
+fi
+
 PYTHON_BIN=""
-if [ -x "${PROJECT_ROOT}/.venv/bin/python" ]; then
+EXEC_START=""
+ENTRY_POINT="${PROJECT_ROOT}/tarveri_bot.py"
+if [ -n "${UV_BIN}" ]; then
+    EXEC_START="${UV_BIN} run --frozen python ${ENTRY_POINT}"
+    RUNTIME_DESC="${UV_BIN} run (uv)"
+elif [ -x "${PROJECT_ROOT}/.venv/bin/python" ]; then
     PYTHON_BIN="${PROJECT_ROOT}/.venv/bin/python"
+    EXEC_START="${PYTHON_BIN} ${ENTRY_POINT}"
+    RUNTIME_DESC="${PYTHON_BIN}"
 elif command -v python3 >/dev/null 2>&1; then
     PYTHON_BIN="$(command -v python3)"
+    EXEC_START="${PYTHON_BIN} ${ENTRY_POINT}"
+    RUNTIME_DESC="${PYTHON_BIN}"
 else
-    log_error "Python 3 executable not found. Please set up your virtual environment in ${PROJECT_ROOT}/.venv first."
+    log_error "Neither uv nor Python 3 was found. Install uv (https://docs.astral.sh/uv/) or create ${PROJECT_ROOT}/.venv first."
     exit 1
 fi
 
@@ -113,13 +129,12 @@ if [ "${INSTALL_LITESTREAM}" = true ]; then
     fi
 fi
 
-# 3. Detect Entry point and env files
-ENTRY_POINT="${PROJECT_ROOT}/tarveri_bot.py"
+# 3. Detect env and config files
 ENV_FILE="${PROJECT_ROOT}/.env"
 LITESTREAM_CONFIG="${PROJECT_ROOT}/litestream.yml"
 
 log_info "Detected Project Directory : ${PROJECT_ROOT}"
-log_info "Detected Python Binary     : ${PYTHON_BIN}"
+log_info "Detected Runtime Command   : ${RUNTIME_DESC}"
 log_info "Detected Active User       : ${CURRENT_USER}"
 log_info "Installation Target Mode   : ${MODE^^}"
 
@@ -138,7 +153,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=${PROJECT_ROOT}
-ExecStart=${PYTHON_BIN} ${ENTRY_POINT}
+ExecStart=${EXEC_START}
 Restart=always
 RestartSec=5
 TimeoutStopSec=15
@@ -226,7 +241,7 @@ After=network.target
 Type=simple
 User=${CURRENT_USER}
 WorkingDirectory=${PROJECT_ROOT}
-ExecStart=${PYTHON_BIN} ${ENTRY_POINT}
+ExecStart=${EXEC_START}
 Restart=always
 RestartSec=5
 TimeoutStopSec=15
